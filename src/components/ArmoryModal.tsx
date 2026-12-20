@@ -1,0 +1,265 @@
+import { useMemo, useState } from 'react';
+import { X } from 'lucide-react';
+import { META_UPGRADES, WEAPONS } from '../game/catalog';
+import {
+  computeMetaUpgradeCost,
+  computeWeaponUpgradeCost,
+  getWeaponCooldownAtLevel,
+  getWeaponDamageAtLevel,
+} from '../game/rules';
+import { drawWeaponIconDataUrl } from '../game/sprites';
+import type { PersistentSave, WeaponFamily } from '../game/types';
+
+interface ArmoryModalProps {
+  save: PersistentSave;
+  onClose: () => void;
+  onUnlockWeapon: (weaponId: string) => void;
+  onUpgradeWeapon: (weaponId: string) => void;
+  onEquipWeapon: (weaponId: string) => void;
+  onBuyMeta: (metaId: string) => void;
+}
+
+const FAMILY_LABELS: Array<{ id: 'all' | WeaponFamily; label: string }> = [
+  { id: 'all', label: 'Semua (30)' },
+  { id: 'katana', label: 'Katana' },
+  { id: 'ofuda', label: 'Ofuda' },
+  { id: 'shuriken', label: 'Shuriken' },
+  { id: 'yari', label: 'Yari' },
+  { id: 'bow', label: 'Busur' },
+  { id: 'bell', label: 'Lonceng' },
+];
+
+const RARITY_COLOR = {
+  common: '#cbd5e1',
+  rare: '#38bdf8',
+  epic: '#c084fc',
+  legendary: '#fb923c',
+  mythic: '#fde047',
+};
+
+export function ArmoryModal({
+  save,
+  onClose,
+  onUnlockWeapon,
+  onUpgradeWeapon,
+  onEquipWeapon,
+  onBuyMeta,
+}: ArmoryModalProps) {
+  const [tab, setTab] = useState<'weapons' | 'mastery'>('weapons');
+  const [family, setFamily] = useState<'all' | WeaponFamily>('all');
+
+  const icons = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const w of WEAPONS) {
+      map[w.id] = drawWeaponIconDataUrl(w);
+    }
+    return map;
+  }, []);
+
+  const filtered = useMemo(
+    () => (family === 'all' ? WEAPONS : WEAPONS.filter((w) => w.family === family)),
+    [family]
+  );
+
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#06080f]/86 p-3 sm:p-6">
+      <div className="w-full max-w-5xl max-h-[90vh] flex flex-col bg-[#101420] border-2 border-[#d4a65a]/70 shadow-[0_20px_60px_rgba(0,0,0,0.85)]">
+        {/* Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-[#d4a65a]/30">
+          <div>
+            <h2 className="font-display text-xl sm:text-2xl font-bold text-[#f7f2e8]">
+              Gudang Senjata & Upgrade Hunter
+            </h2>
+            <p className="text-xs text-[#dfd5c2]/80 mt-0.5 font-mono-num">
+              Magatama: <span className="text-[#fde047] font-bold">{save.coins.toLocaleString('id-ID')}</span> · Terbuka {save.unlockedWeapons.length}/30 · Slot Aktif {save.equippedSlots.length}/5
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setTab('weapons')}
+              className={`px-3.5 py-2 text-xs font-bold cursor-pointer border ${
+                tab === 'weapons'
+                  ? 'bg-[#f3d18d] text-[#090b12] border-[#f3d18d]'
+                  : 'bg-[#171c2b] text-[#e8dfc8] border-[#d4a65a]/35 hover:bg-[#232a40]'
+              }`}
+            >
+              Senjata (30)
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('mastery')}
+              className={`px-3.5 py-2 text-xs font-bold cursor-pointer border ${
+                tab === 'mastery'
+                  ? 'bg-[#f3d18d] text-[#090b12] border-[#f3d18d]'
+                  : 'bg-[#171c2b] text-[#e8dfc8] border-[#d4a65a]/35 hover:bg-[#232a40]'
+              }`}
+            >
+              Upgrade Permanen
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Tutup"
+              className="w-9 h-9 flex items-center justify-center bg-[#171c2b] hover:bg-[#3a1622] border border-[#d4a65a]/35 text-[#f7f2e8] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Body */}
+        {tab === 'weapons' ? (
+          <div className="flex flex-col flex-1 min-h-0">
+            {/* Family filter */}
+            <div className="flex items-center gap-1.5 px-5 py-3 border-b border-white/10 overflow-x-auto">
+              {FAMILY_LABELS.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setFamily(f.id)}
+                  className={`px-3 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                    family === f.id
+                      ? 'bg-[#2a2238] text-[#fde047] border-b-2 border-[#fde047]'
+                      : 'text-[#cbd5e1] hover:text-white'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex-1 overflow-y-auto game-scroll p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {filtered.map((w) => {
+                const unlocked = save.unlockedWeapons.includes(w.id);
+                const equippedIdx = save.equippedSlots.indexOf(w.id);
+                const lvl = save.weaponLevels[w.id] ?? 1;
+                const dmg = getWeaponDamageAtLevel(w, lvl);
+                const cd = getWeaponCooldownAtLevel(w, lvl);
+                const upgCost = computeWeaponUpgradeCost(w, lvl);
+                const canUnlock = save.coins >= w.cost;
+                const canUpgrade = unlocked && lvl < 10 && save.coins >= upgCost;
+
+                return (
+                  <div
+                    key={w.id}
+                    className={`flex flex-col justify-between gap-3 p-3.5 border ${
+                      equippedIdx >= 0
+                        ? 'bg-[#1f1c2d] border-[#fde047]/80'
+                        : 'bg-[#151926] border-white/12'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className="w-12 h-12 shrink-0 flex items-center justify-center bg-[#0b0e16] border border-white/15">
+                        <img src={icons[w.id]} alt={w.name} className="w-9 h-9 pixelated" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <h3
+                            className="font-display text-sm font-bold truncate"
+                            style={{ color: RARITY_COLOR[w.rarity] }}
+                          >
+                            {w.name}
+                          </h3>
+                          {unlocked && (
+                            <span className="text-[11px] font-mono-num text-[#fde047]">
+                              +{lvl}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10px] text-[#94a3b8] uppercase tracking-wider">
+                          {w.rarity} · {w.family} · {w.effect === 'none' ? 'standar' : w.effect}
+                        </div>
+                        <p className="text-xs text-[#cbd5e1] mt-1 leading-snug">{w.description}</p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[11px] font-mono-num text-[#dfd5c2] pt-2 border-t border-white/10">
+                      <span>DMG {dmg}</span>
+                      <span>CD {cd.toFixed(2)}s</span>
+                      <span>CRIT {Math.round(w.critChance * 100)}%</span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {!unlocked ? (
+                        <button
+                          type="button"
+                          disabled={!canUnlock}
+                          onClick={() => onUnlockWeapon(w.id)}
+                          className="w-full py-2 text-xs font-bold bg-[#f3d18d] hover:bg-[#fde68a] disabled:bg-[#232838] disabled:text-[#64748b] text-[#090b12] cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          Buka · {w.cost} Magatama
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onEquipWeapon(w.id)}
+                            className={`flex-1 py-2 text-xs font-bold cursor-pointer border ${
+                              equippedIdx >= 0
+                                ? 'bg-[#362c4a] text-[#fde047] border-[#fde047]/60'
+                                : 'bg-[#1c2235] hover:bg-[#26304b] text-[#f7f2e8] border-white/15'
+                            }`}
+                          >
+                            {equippedIdx >= 0 ? `Slot ${equippedIdx + 1}` : 'Pasang'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!canUpgrade || lvl >= 10}
+                            onClick={() => onUpgradeWeapon(w.id)}
+                            className="flex-1 py-2 text-xs font-bold bg-[#e11d48] hover:bg-[#f43f5e] disabled:bg-[#232838] disabled:text-[#64748b] text-white cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            {lvl >= 10 ? 'MAX' : `Up · ${upgCost}`}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <div className="flex-1 overflow-y-auto game-scroll p-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {META_UPGRADES.map((m) => {
+              const cur = save.metaLevels[m.id] ?? 0;
+              const max = cur >= m.maxLevel;
+              const cost = computeMetaUpgradeCost(m.id, cur);
+              const canBuy = !max && save.coins >= cost;
+              return (
+                <div
+                  key={m.id}
+                  className="bg-[#151926] border border-[#d4a65a]/30 p-4 flex flex-col justify-between gap-3"
+                >
+                  <div>
+                    <div className="flex items-baseline justify-between">
+                      <h3 className="font-display text-lg font-bold text-[#f7f2e8]">{m.name}</h3>
+                      <span className="text-xs font-mono-num text-[#fde047]">
+                        Lv.{cur}/{m.maxLevel}
+                      </span>
+                    </div>
+                    <p className="text-sm text-[#cbd5e1] mt-1">{m.description}</p>
+                    <div className="h-2 bg-[#0b0e16] mt-3 overflow-hidden">
+                      <div
+                        className="h-full bg-[#d4a65a]"
+                        style={{ width: `${(cur / m.maxLevel) * 100}%` }}
+                      />
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!canBuy}
+                    onClick={() => onBuyMeta(m.id)}
+                    className="w-full py-2.5 text-xs font-bold bg-[#f3d18d] hover:bg-[#fde68a] disabled:bg-[#232838] disabled:text-[#64748b] text-[#090b12] cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    {max ? 'Level Maksimal' : `Tingkatkan · ${cost} Magatama`}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
