@@ -1,4 +1,4 @@
-import type { BossDef, GhostDef, GhostFamily, WeaponDef } from './types';
+import type { ActiveSkillDef, BossDef, CharacterId, GhostDef, GhostFamily, WeaponDef } from './types';
 
 function makeCanvas(w: number, h: number): HTMLCanvasElement {
   const c = document.createElement('canvas');
@@ -18,25 +18,28 @@ function applyOutline(canvas: HTMLCanvasElement, outlineColor = '#090b12') {
   const h = canvas.height;
   const ctx = canvas.getContext('2d')!;
   const img = ctx.getImageData(0, 0, w, h);
-  const src = new Uint8ClampedArray(img.data);
+  const dst = img.data;
+  const src = new Uint8ClampedArray(dst);
   const r = parseInt(outlineColor.slice(1, 3), 16);
   const g = parseInt(outlineColor.slice(3, 5), 16);
   const b = parseInt(outlineColor.slice(5, 7), 16);
-
-  const isOpaque = (x: number, y: number) => {
-    if (x < 0 || y < 0 || x >= w || y >= h) return false;
-    return src[(y * w + x) * 4 + 3] > 20;
-  };
+  const stride = w * 4;
 
   for (let y = 0; y < h; y++) {
+    const rowOff = y * stride;
     for (let x = 0; x < w; x++) {
-      const i = (y * w + x) * 4;
+      const i = rowOff + x * 4;
       if (src[i + 3] > 20) continue;
-      if (isOpaque(x - 1, y) || isOpaque(x + 1, y) || isOpaque(x, y - 1) || isOpaque(x, y + 1)) {
-        img.data[i] = r;
-        img.data[i + 1] = g;
-        img.data[i + 2] = b;
-        img.data[i + 3] = 255;
+      if (
+        (x > 0 && src[i - 1] > 20) ||
+        (x + 1 < w && src[i + 7] > 20) ||
+        (y > 0 && src[i - stride + 3] > 20) ||
+        (y + 1 < h && src[i + stride + 3] > 20)
+      ) {
+        dst[i] = r;
+        dst[i + 1] = g;
+        dst[i + 2] = b;
+        dst[i + 3] = 255;
       }
     }
   }
@@ -95,6 +98,165 @@ export function createPlayerSprite(frame: 0 | 1 | 2): HTMLCanvasElement {
   px(ctx, 16, 10 + bob, '#fbbf24', 2, 2);
   px(ctx, 17, 7 + bob, '#334155', 2, 4);
   px(ctx, 18, 6 + bob, '#f8fafc', 1, 2);
+
+  applyOutline(c, '#090b12');
+  return c;
+}
+
+// Frieren-inspired Elf Archmage sprite ("Sylpha") 28x32 canvas
+export function createElfMageSprite(frame: 0 | 1 | 2): HTMLCanvasElement {
+  const c = makeCanvas(28, 32);
+  const ctx = c.getContext('2d')!;
+  const bob = frame === 1 ? -1 : frame === 2 ? 1 : 0;
+  const legSpread = frame === 1 ? 2 : frame === 2 ? -2 : 0;
+
+  // Flowing white/gold long twin-tails behind head
+  px(ctx, 3, 10 + bob, '#e2e8f0', 4, 10);
+  px(ctx, 21, 10 + bob, '#e2e8f0', 4, 10);
+  px(ctx, 2, 16 + bob + (frame === 1 ? 1 : 0), '#cbd5e1', 3, 6);
+  px(ctx, 23, 16 + bob + (frame === 2 ? 1 : 0), '#cbd5e1', 3, 6);
+  // Blue ribbon ties
+  px(ctx, 5, 11 + bob, '#38bdf8', 2, 2);
+  px(ctx, 21, 11 + bob, '#38bdf8', 2, 2);
+
+  // Boots & striped tights
+  px(ctx, 10 + legSpread, 25, '#334155', 3, 5);
+  px(ctx, 15 - legSpread, 25, '#334155', 3, 5);
+  px(ctx, 10 + legSpread, 28, '#78350f', 3, 2);
+  px(ctx, 15 - legSpread, 28, '#78350f', 3, 2);
+
+  // Ivory & gold mage cape dress
+  px(ctx, 7, 14 + bob, '#f8fafc', 14, 11);
+  px(ctx, 6, 20 + bob, '#e2e8f0', 16, 6);
+  px(ctx, 6, 24 + bob, '#f59e0b', 16, 2); // gold trim
+  // Short gold-trimmed shoulder mantle
+  px(ctx, 6, 13 + bob, '#f1f5f9', 16, 5);
+  px(ctx, 6, 17 + bob, '#fbbf24', 16, 1);
+  px(ctx, 12, 14 + bob, '#38bdf8', 4, 3); // sapphire neck ribbon
+  px(ctx, 13, 17 + bob, '#0284c7', 2, 5);
+
+  // Head & pointed elf ears
+  px(ctx, 8, 6 + bob, '#fef3c7', 12, 8);
+  px(ctx, 5, 9 + bob, '#fde68a', 3, 2); // left pointed ear
+  px(ctx, 20, 9 + bob, '#fde68a', 3, 2); // right pointed ear
+  px(ctx, 7, 3 + bob, '#f1f5f9', 14, 5); // silver-white hair crown
+  px(ctx, 7, 6 + bob, '#e2e8f0', 4, 4);
+  px(ctx, 17, 6 + bob, '#e2e8f0', 4, 4);
+  px(ctx, 10, 4 + bob, '#ffffff', 6, 2);
+  // Calm emerald-aqua eyes
+  px(ctx, 10, 10 + bob, '#0d9488', 2, 2);
+  px(ctx, 16, 10 + bob, '#0d9488', 2, 2);
+  px(ctx, 10, 10 + bob, '#99f6e4', 1, 1);
+  px(ctx, 16, 10 + bob, '#99f6e4', 1, 1);
+
+  // Iconic crescent mage staff with glowing crimson-gold orb
+  px(ctx, 23, 8 + bob, '#78350f', 2, 20);
+  px(ctx, 21, 5 + bob, '#fbbf24', 6, 4);
+  px(ctx, 22, 6 + bob, '#38bdf8', 4, 2);
+  px(ctx, 23, 6 + bob, '#ffffff', 2, 1);
+
+  applyOutline(c, '#090b12');
+  return c;
+}
+
+// Tokyo Ghoul-inspired Half-Ghoul Hunter sprite ("Rei") 28x32 canvas
+export function createGhoulHunterSprite(frame: 0 | 1 | 2): HTMLCanvasElement {
+  const c = makeCanvas(28, 32);
+  const ctx = c.getContext('2d')!;
+  const bob = frame === 1 ? -1 : frame === 2 ? 1 : 0;
+  const legSpread = frame === 1 ? 2 : frame === 2 ? -2 : 0;
+
+  // Flowing tattered dark trench coat tails
+  px(ctx, 5, 19 + bob, '#18181b', 5, 8);
+  px(ctx, 18, 19 + bob, '#18181b', 5, 8);
+  px(ctx, 4, 23 + bob + (frame === 1 ? 1 : 0), '#27272a', 3, 4);
+
+  // Combat boots & dark trousers
+  px(ctx, 9 + legSpread, 24, '#09090b', 4, 6);
+  px(ctx, 15 - legSpread, 24, '#09090b', 4, 6);
+  px(ctx, 9 + legSpread, 28, '#27272a', 4, 2);
+  px(ctx, 15 - legSpread, 28, '#27272a', 4, 2);
+
+  // Black high-collar combat coat with crimson inner lining
+  px(ctx, 7, 13 + bob, '#18181b', 14, 12);
+  px(ctx, 11, 13 + bob, '#27272a', 6, 10);
+  px(ctx, 12, 14 + bob, '#991b1b', 4, 3); // crimson collar accent
+  px(ctx, 7, 19 + bob, '#3f3f46', 14, 2); // belt
+
+  // Head & iconic Ghoul zippered black mask!
+  px(ctx, 8, 6 + bob, '#fef3c7', 12, 7);
+  px(ctx, 8, 10 + bob, '#09090b', 12, 5); // lower face mask
+  px(ctx, 11, 12 + bob, '#f8fafc', 6, 1); // grinning zipper teeth
+  px(ctx, 12, 11 + bob, '#cbd5e1', 1, 2);
+  px(ctx, 14, 11 + bob, '#cbd5e1', 1, 2);
+  px(ctx, 16, 11 + bob, '#cbd5e1', 1, 2);
+
+  // Wild spiky silver-white anime hair
+  px(ctx, 6, 3 + bob, '#e2e8f0', 16, 5);
+  px(ctx, 5, 6 + bob, '#cbd5e1', 5, 4);
+  px(ctx, 18, 6 + bob, '#cbd5e1', 5, 4);
+  px(ctx, 9, 5 + bob, '#f8fafc', 5, 3);
+  px(ctx, 11, 2 + bob, '#ffffff', 4, 2);
+
+  // Asymmetric glowing Kakugan crimson eye & normal eye
+  px(ctx, 10, 8 + bob, '#09090b', 3, 2);
+  px(ctx, 11, 8 + bob, '#f43f5e', 2, 2); // glowing ghoul red eye!
+  px(ctx, 11, 8 + bob, '#ffffff', 1, 1);
+  px(ctx, 16, 8 + bob, '#334155', 2, 2);
+
+  // Small crimson shoulder kagune buds (full animated tentacles drawn in world-space!)
+  px(ctx, 4, 14 + bob, '#be123c', 3, 3);
+  px(ctx, 21, 14 + bob, '#be123c', 3, 3);
+
+  applyOutline(c, '#06070c');
+  return c;
+}
+
+// Upgraded Ronin Exorcist ("Kuro") 28x32 canvas
+export function createRoninSprite(frame: 0 | 1 | 2): HTMLCanvasElement {
+  const c = makeCanvas(28, 32);
+  const ctx = c.getContext('2d')!;
+  const bob = frame === 1 ? -1 : frame === 2 ? 1 : 0;
+  const legSpread = frame === 1 ? 2 : frame === 2 ? -2 : 0;
+
+  // Flowing crimson anime scarf trailing behind
+  px(ctx, 2, 14 + bob, '#b91c1c', 7, 3);
+  px(ctx, 0, 16 + bob + (frame === 1 ? 1 : 0), '#e11d48', 6, 3);
+  px(ctx, 1, 18 + bob, '#fb7185', 4, 1);
+
+  // Hakama & sandals
+  px(ctx, 8 + legSpread, 22, '#0f172a', 5, 7);
+  px(ctx, 15 - legSpread, 22, '#0f172a', 5, 7);
+  px(ctx, 9 + legSpread, 28, '#e2e8f0', 4, 2);
+  px(ctx, 15 - legSpread, 28, '#e2e8f0', 4, 2);
+
+  // Obsidian haori coat with crimson flame trim & gold obi
+  px(ctx, 7, 13 + bob, '#0f172a', 14, 10);
+  px(ctx, 8, 14 + bob, '#1e293b', 12, 8);
+  px(ctx, 12, 13 + bob, '#f1f5f9', 4, 6);
+  px(ctx, 7, 19 + bob, '#e11d48', 14, 2);
+  px(ctx, 13, 19 + bob, '#fde047', 2, 2);
+  px(ctx, 7, 22 + bob, '#f43f5e', 3, 2);
+  px(ctx, 18, 22 + bob, '#f43f5e', 3, 2);
+
+  // Head & glowing crimson eyes beneath kasa shadow
+  px(ctx, 9, 8 + bob, '#1e1b2e', 10, 5);
+  px(ctx, 10, 10 + bob, '#fef3c7', 8, 3);
+  px(ctx, 11, 10 + bob, '#f43f5e', 2, 2);
+  px(ctx, 15, 10 + bob, '#f43f5e', 2, 2);
+
+  // Grand crimson-banded straw Kasa hat
+  px(ctx, 1, 6 + bob, '#78350f', 26, 2);
+  px(ctx, 3, 4 + bob, '#92400e', 22, 2);
+  px(ctx, 6, 2 + bob, '#b45309', 16, 2);
+  px(ctx, 10, 1 + bob, '#d97706', 8, 1);
+  px(ctx, 3, 5 + bob, '#e11d48', 22, 1);
+  px(ctx, 8, 2 + bob, '#fde68a', 6, 1);
+
+  // Sheathed katana on back
+  px(ctx, 19, 10 + bob, '#fde047', 2, 3);
+  px(ctx, 21, 5 + bob, '#334155', 2, 7);
+  px(ctx, 22, 3 + bob, '#f8fafc', 1, 3);
 
   applyOutline(c, '#090b12');
   return c;
@@ -357,6 +519,12 @@ function drawYokaiBody(
 
 export class SpriteAtlas {
   public playerFrames: HTMLCanvasElement[] = [];
+  public characterFrames: Record<CharacterId, HTMLCanvasElement[]> = {
+    akari: [],
+    kuro: [],
+    sylpha: [],
+    kagune: [],
+  };
   public playerSheet: HTMLImageElement | null = null;
   public playerSheetLoaded = false;
   public ghosts: Map<string, HTMLCanvasElement> = new Map();
@@ -366,6 +534,12 @@ export class SpriteAtlas {
 
   constructor() {
     this.playerFrames = [createPlayerSprite(0), createPlayerSprite(1), createPlayerSprite(2)];
+    this.characterFrames = {
+      akari: this.playerFrames,
+      kuro: [createRoninSprite(0), createRoninSprite(1), createRoninSprite(2)],
+      sylpha: [createElfMageSprite(0), createElfMageSprite(1), createElfMageSprite(2)],
+      kagune: [createGhoulHunterSprite(0), createGhoulHunterSprite(1), createGhoulHunterSprite(2)],
+    };
     this.loadPlayerSheet();
     this.bakeProps();
   }
@@ -437,6 +611,51 @@ export class SpriteAtlas {
     applyOutline(c, '#07080f');
     this.bosses.set(boss.id, c);
     return c;
+  }
+
+  public prebakeCancelled = false;
+
+  public warmBosses(bosses: BossDef[], startIdx: number, endIdx: number) {
+    const lo = Math.max(1, startIdx);
+    const hi = Math.min(bosses.length, endIdx);
+    for (let i = lo; i <= hi; i++) {
+      const b = bosses[i - 1];
+      if (b && !this.bosses.has(b.id)) {
+        this.getBossSprite(b);
+      }
+    }
+  }
+
+  public prebakeAllEnemies(ghosts: GhostDef[], bosses: BossDef[]) {
+    this.prebakeCancelled = false;
+    let bi = 0;
+    let gi = 0;
+    const schedule = (fn: () => void) => {
+      if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+        (window as Window & { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback(fn, { timeout: 60 });
+      } else {
+        setTimeout(fn, 16);
+      }
+    };
+    const pump = () => {
+      if (this.prebakeCancelled) return;
+      const start = performance.now();
+      // Bake bosses first so a fast Stage 1 boss spawn never stalls mid-frame!
+      while (bi < bosses.length && performance.now() - start < 4) {
+        this.getBossSprite(bosses[bi++]);
+      }
+      while (bi >= bosses.length && gi < ghosts.length && performance.now() - start < 4) {
+        this.getGhostSprite(ghosts[gi++]);
+      }
+      if (bi < bosses.length || gi < ghosts.length) {
+        schedule(pump);
+      }
+    };
+    schedule(pump);
+  }
+
+  public cancelPrebake() {
+    this.prebakeCancelled = true;
   }
 
   public getDataUrlForGhost(ghost: GhostDef): string {
@@ -523,29 +742,26 @@ export class SpriteAtlas {
       ['tree_marsh', '#134e4a', '#0f766e', '#14b8a6', '#5eead4'],
       ['tree_volcanic', '#450a0a', '#7c2d12', '#c2410c', '#fb923c'],
       ['tree_snow', '#0c4a6e', '#0369a1', '#38bdf8', '#e0f2fe'],
+      ['tree_autumn', '#7f1d1d', '#b91c1c', '#f97316', '#fde047'],
+      ['tree_eclipse', '#2e1065', '#4c1d95', '#9333ea', '#e879f9'],
     ];
     for (const [key, deep, dark, mid, light] of treeDefs) {
       const tr = makeCanvas(48, 52);
       const ctx = tr.getContext('2d')!;
-      // Gnarled trunk & roots
       px(ctx, 18, 44, '#3b1806', 12, 4);
       px(ctx, 20, 26, '#451a03', 8, 19);
       px(ctx, 21, 26, '#78350f', 3, 17);
       px(ctx, 15, 22, '#451a03', 6, 4);
       px(ctx, 27, 23, '#451a03', 6, 3);
-      // Multi-cluster rounded pixel canopy
       px(ctx, 4, 14, deep, 40, 14);
       px(ctx, 8, 8, deep, 32, 22);
       px(ctx, 14, 4, deep, 20, 6);
-      // Mid foliage lobes
       px(ctx, 6, 14, dark, 16, 12);
       px(ctx, 26, 13, dark, 16, 12);
       px(ctx, 12, 6, dark, 24, 14);
-      // Sun/moonlit upper clusters
       px(ctx, 10, 11, mid, 14, 9);
       px(ctx, 23, 9, mid, 15, 10);
       px(ctx, 16, 5, mid, 16, 7);
-      // Crisp rim blossom/snow highlights
       px(ctx, 14, 6, light, 9, 4);
       px(ctx, 26, 10, light, 8, 3);
       px(ctx, 8, 14, light, 5, 3);
@@ -553,6 +769,45 @@ export class SpriteAtlas {
       applyOutline(tr, '#08090f');
       this.props.set(key, tr);
     }
+    this.props.set('maple_tree', this.props.get('tree_autumn')!);
+
+    // Ice Crystal Spire (26x38)
+    const ice = makeCanvas(26, 38);
+    const ic = ice.getContext('2d')!;
+    px(ic, 9, 8, '#0284c7', 8, 28);
+    px(ic, 11, 2, '#7dd3fc', 4, 34);
+    px(ic, 12, 4, '#ffffff', 2, 20);
+    px(ic, 4, 18, '#0369a1', 6, 18);
+    px(ic, 5, 16, '#bae6fd', 2, 16);
+    px(ic, 16, 16, '#0369a1', 6, 20);
+    px(ic, 18, 14, '#e0f2fe', 2, 18);
+    applyOutline(ice, '#082f49');
+    this.props.set('ice_crystal', ice);
+
+    // Floating Eclipse Rune Monolith (24x42)
+    const rune = makeCanvas(24, 42);
+    const rn = rune.getContext('2d')!;
+    px(rn, 7, 6, '#1e1b4b', 10, 28);
+    px(rn, 9, 2, '#312e81', 6, 32);
+    px(rn, 8, 8, '#4c1d95', 8, 22);
+    px(rn, 11, 10, '#e879f9', 2, 16);
+    px(rn, 9, 14, '#c084fc', 6, 2);
+    px(rn, 9, 20, '#fde047', 6, 2);
+    px(rn, 5, 36, '#334155', 14, 4);
+    applyOutline(rune, '#090b12');
+    this.props.set('rune_stone', rune);
+
+    // Breakable glowing Spirit Urn (20x22)
+    const urn = makeCanvas(20, 22);
+    const un = urn.getContext('2d')!;
+    px(un, 5, 8, '#9a3412', 10, 12);
+    px(un, 4, 10, '#c2410c', 12, 8);
+    px(un, 6, 5, '#78350f', 8, 4);
+    px(un, 7, 11, '#fde047', 6, 4);
+    px(un, 8, 12, '#ffffff', 4, 2);
+    px(un, 5, 19, '#451a03', 10, 2);
+    applyOutline(urn, '#090b12');
+    this.props.set('urn', urn);
 
     // Rock (28x22)
     const rock = makeCanvas(28, 22);
@@ -570,7 +825,7 @@ export class SpriteAtlas {
     px(p, 5, 8, '#475569', 10, 22);
     px(p, 6, 8, '#94a3b8', 3, 20);
     px(p, 3, 4, '#334155', 14, 5);
-    px(p, 8, 14, '#e11d48', 4, 8); // crimson talisman paper on pillar
+    px(p, 8, 14, '#e11d48', 4, 8);
     applyOutline(pillar, '#08090f');
     this.props.set('pillar', pillar);
   }
@@ -850,5 +1105,155 @@ export function drawWeaponIconDataUrl(weapon: WeaponDef): string {
   ctx.rotate(-Math.PI / 4);
   ctx.drawImage(src, -26, -15, 52, 30);
   ctx.restore();
+  return c.toDataURL();
+}
+
+export function drawCharacterPortraitDataUrl(characterId: CharacterId): string {
+  const c = makeCanvas(64, 64);
+  const ctx = c.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
+  const sprite =
+    characterId === 'sylpha'
+      ? createElfMageSprite(0)
+      : characterId === 'kagune'
+      ? createGhoulHunterSprite(0)
+      : characterId === 'kuro'
+      ? createRoninSprite(0)
+      : createPlayerSprite(0);
+  ctx.drawImage(sprite, 4, 2, 56, 60);
+  return c.toDataURL();
+}
+
+export function drawSkillIconDataUrl(skill: ActiveSkillDef): string {
+  const c = makeCanvas(40, 40);
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#090b12';
+  ctx.fillRect(0, 0, 40, 40);
+  ctx.translate(20, 20);
+  ctx.strokeStyle = skill.color;
+  ctx.fillStyle = skill.color;
+  ctx.lineWidth = 3;
+
+  switch (skill.pattern) {
+    case 'kagune_lash': {
+      for (let i = -1; i <= 1; i++) {
+        ctx.beginPath();
+        ctx.moveTo(0, 12);
+        ctx.quadraticCurveTo(i * 18, 0, i * 10, -14);
+        ctx.strokeStyle = i === 0 ? '#fda4af' : '#e11d48';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+      }
+      break;
+    }
+    case 'zoltraak_beam': {
+      ctx.beginPath();
+      ctx.arc(-8, 0, 9, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-4, -3, 22, 6);
+      ctx.strokeStyle = skill.color;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-4, -5, 22, 10);
+      break;
+    }
+    case 'judradjim_storm': {
+      ctx.strokeStyle = skill.color;
+      ctx.beginPath();
+      ctx.moveTo(2, -16);
+      ctx.lineTo(-7, 1);
+      ctx.lineTo(1, 1);
+      ctx.lineTo(-4, 16);
+      ctx.lineTo(9, -3);
+      ctx.lineTo(1, -3);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+    case 'blade_storm': {
+      for (let i = -1; i <= 1; i++) {
+        ctx.save();
+        ctx.translate(i * 8, i === 0 ? -2 : 3);
+        ctx.rotate(-0.4);
+        ctx.fillStyle = i === 0 ? '#fde047' : '#f8fafc';
+        ctx.fillRect(-2, -13, 4, 22);
+        ctx.fillStyle = skill.color;
+        ctx.fillRect(-5, 5, 10, 3);
+        ctx.restore();
+      }
+      break;
+    }
+    case 'great_cleave': {
+      ctx.strokeStyle = skill.color;
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(-4, 2, 14, -1.2, 1.2);
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(-2, 2, 14, -1.1, 1.1);
+      ctx.stroke();
+      break;
+    }
+    case 'orbital_saws': {
+      ctx.beginPath();
+      ctx.arc(0, 0, 12, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = skill.accentColor;
+      for (let k = 0; k < 4; k++) {
+        const a = (k * Math.PI) / 2;
+        ctx.fillRect(Math.cos(a) * 12 - 3, Math.sin(a) * 12 - 3, 6, 6);
+      }
+      break;
+    }
+    case 'domain_nova': {
+      ctx.fillStyle = skill.secondaryColor;
+      ctx.beginPath();
+      ctx.arc(0, 0, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = skill.color;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.strokeStyle = skill.accentColor;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(0, 0, 16, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+    }
+    case 'meteor_rain': {
+      for (let i = -1; i <= 1; i++) {
+        ctx.beginPath();
+        ctx.moveTo(i * 9 - 4, -14);
+        ctx.lineTo(i * 9 + 4, 12);
+        ctx.strokeStyle = i === 0 ? '#ffffff' : skill.color;
+        ctx.lineWidth = 3.5;
+        ctx.stroke();
+      }
+      break;
+    }
+    case 'thrust_lance': {
+      ctx.fillStyle = skill.color;
+      ctx.beginPath();
+      ctx.moveTo(-14, 10);
+      ctx.lineTo(14, -14);
+      ctx.lineTo(2, 12);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+    default: {
+      ctx.fillStyle = skill.color;
+      ctx.beginPath();
+      ctx.arc(0, 0, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, 0, 4, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+  }
   return c.toDataURL();
 }

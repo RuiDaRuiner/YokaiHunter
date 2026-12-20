@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArmoryModal } from './components/ArmoryModal';
 import { BestiaryModal } from './components/BestiaryModal';
 import { Hud } from './components/Hud';
-import { GameOverModal, PauseModal } from './components/StatusModals';
+import { ChestModal, GameOverModal, PauseModal } from './components/StatusModals';
 import { TitleScreen } from './components/TitleScreen';
 import { UpgradeModal } from './components/UpgradeModal';
 import { YokaiGameEngine } from './game/engine';
@@ -28,7 +28,6 @@ export default function App() {
     engineRef.current = engine;
     engine.startLoop();
 
-    // Support ?autostart=1 for instant gameplay verification & quick play
     const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1') {
       engine.startNewRun();
@@ -57,9 +56,10 @@ export default function App() {
   const closeOverlay = useCallback(() => {
     const eng = engineRef.current;
     if (!eng) return;
-    const target = returnPhaseRef.current === 'armory' || returnPhaseRef.current === 'bestiary'
-      ? 'playing'
-      : returnPhaseRef.current;
+    const target =
+      returnPhaseRef.current === 'armory' || returnPhaseRef.current === 'bestiary'
+        ? 'playing'
+        : returnPhaseRef.current;
     eng.setPhase(target);
   }, []);
 
@@ -80,6 +80,12 @@ export default function App() {
           bestScore={save.bestScore}
           discoveredGhosts={Object.keys(save.discoveredGhosts).length}
           defeatedBosses={Object.keys(save.defeatedBosses).length}
+          selectedCharacter={save.selectedCharacter}
+          selectedStage={save.selectedStage}
+          clearedStages={save.clearedStages}
+          onSelectCharacter={(id) => engineRef.current?.setCharacter(id)}
+          onSelectStage={(stageId) => engineRef.current?.setStage(stageId)}
+          onRandomizeWorld={() => engineRef.current?.randomizeWorld()}
           onStart={() => engineRef.current?.startNewRun()}
           onOpenArmory={openArmory}
           onOpenBestiary={openBestiary}
@@ -94,6 +100,7 @@ export default function App() {
           onSelectSlot={(idx) => engineRef.current?.selectWeaponSlot(idx)}
           onTriggerUlt={() => engineRef.current?.triggerUltimate()}
           onSummonBoss={() => engineRef.current?.summonBoss()}
+          onToggleAutoAttack={() => engineRef.current?.toggleAutoAttack()}
           onOpenArmory={openArmory}
           onOpenBestiary={openBestiary}
           onToggleMute={() => engineRef.current?.toggleMute()}
@@ -104,8 +111,20 @@ export default function App() {
       {hud?.phase === 'levelup' && (
         <UpgradeModal
           level={hud.level}
-          choices={hud.levelUpChoices}
-          onPick={(upg) => engineRef.current?.selectLevelUpgrade(upg)}
+          choices={hud.draftChoices}
+          rerollsLeft={hud.rerollsLeft}
+          buildLabel={hud.buildLabel}
+          buildColor={hud.buildColor}
+          buildBonusText={hud.buildBonusText}
+          onPick={(choice) => engineRef.current?.selectDraftChoice(choice)}
+          onReroll={() => engineRef.current?.rerollDraft()}
+        />
+      )}
+
+      {hud?.phase === 'chest' && (
+        <ChestModal
+          rewards={hud.chestRewards}
+          onClose={() => engineRef.current?.closeChestModal()}
         />
       )}
 

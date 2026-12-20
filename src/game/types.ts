@@ -3,11 +3,31 @@ export type GamePhase =
   | 'playing'
   | 'paused'
   | 'levelup'
+  | 'chest'
   | 'armory'
   | 'bestiary'
   | 'gameover';
 
-export type BiomeId = 'bamboo' | 'shrine' | 'marsh' | 'volcanic' | 'snow';
+export type BiomeId =
+  | 'bamboo'
+  | 'shrine'
+  | 'marsh'
+  | 'volcanic'
+  | 'snow'
+  | 'autumn'
+  | 'eclipse';
+
+export type WeatherType =
+  | 'clear_petals'
+  | 'rain_storm'
+  | 'blizzard'
+  | 'ash_embers'
+  | 'eclipse_void'
+  | 'mist_fireflies';
+
+export type CharacterId = 'akari' | 'kuro' | 'sylpha' | 'kagune';
+
+export type Rarity = 'common' | 'rare' | 'epic' | 'legendary' | 'mythic';
 
 export type GhostArchetype =
   | 'chaser'
@@ -43,6 +63,19 @@ export type WeaponFamily =
   | 'bow'
   | 'bell';
 
+export type AttackPattern =
+  | 'slash_arc'
+  | 'great_cleave'
+  | 'blade_storm'
+  | 'kagune_lash'
+  | 'zoltraak_beam'
+  | 'judradjim_storm'
+  | 'meteor_rain'
+  | 'orbital_saws'
+  | 'domain_nova'
+  | 'homing_swarm'
+  | 'thrust_lance';
+
 export type WeaponEffect =
   | 'none'
   | 'pierce'
@@ -55,6 +88,73 @@ export type WeaponEffect =
   | 'nova'
   | 'split'
   | 'vortex';
+
+export interface CharacterDef {
+  id: CharacterId;
+  name: string;
+  title: string;
+  archetypeLabel: string;
+  inspiration: string;
+  primaryColor: string;
+  secondaryColor: string;
+  accentColor: string;
+  auraColor: string;
+  starterWeaponId: string;
+  starterSkillId: string;
+  maxHpBonus: number;
+  damageMult: number;
+  areaMult: number;
+  speedMult: number;
+  cooldownMult: number;
+  bonusProjectiles: number;
+  description: string;
+  signatureLabel: string;
+}
+
+export interface StageDef {
+  id: number; // 1..∞ (1..5 core, 6+ endless ascended loops)
+  name: string;
+  subtitle: string;
+  primaryBiome: BiomeId;
+  secondaryBiomes: BiomeId[];
+  weather: WeatherType;
+  enemyHpMult: number;
+  enemySpeedMult: number;
+  enemyDamageMult: number;
+  spawnRateMult: number;
+  coinMult: number;
+  xpMult: number;
+  bossIndexStart: number; // starting boss index for this stage
+  bossIndexEnd: number;   // final boss index to clear this stage
+  targetWaves: number;
+  accentColor: string;
+  skyTint: string;
+  recommendedTier: number;
+  ghostTierMin?: number;  // explicit ghost tier range for distinct enemy rosters
+  ghostTierMax?: number;
+  loopLevel?: number;     // 0 for Stage 1..5, 1 for 6..10, etc.
+  milestone?: 'elite' | 'calamity'; // Stage 5/15 = elite gate, Stage 10/20/100 = calamity
+}
+
+export interface ActiveSkillDef {
+  id: string;
+  name: string;
+  evolvedName: string;
+  category: 'sword' | 'mage' | 'ghoul' | 'domain';
+  inspiration: string;
+  pattern: AttackPattern;
+  baseDamage: number;
+  baseCooldown: number;
+  baseArea: number;
+  baseCount: number;
+  maxLevel: number;
+  color: string;
+  secondaryColor: string;
+  accentColor: string;
+  effect: WeaponEffect;
+  description: string;
+  evolvedDescription: string;
+}
 
 export interface GhostDef {
   id: string;
@@ -73,7 +173,7 @@ export interface GhostDef {
   hasHalo: boolean;
   hasWings: boolean;
   hasTail: boolean;
-  size: number; // pixel visual scale multiplier
+  size: number;
   hp: number;
   speed: number;
   damage: number;
@@ -101,14 +201,14 @@ export interface BossDef {
   secondaryColor: string;
   accentColor: string;
   eyeColor: string;
-  scale: number; // 3.4 .. 5.2 (super huge!)
+  scale: number;
   hp: number;
   speed: number;
   damage: number;
   xp: number;
   coins: number;
   patterns: BossPattern[];
-  killRequirement: number; // total kills needed to naturally awaken or summon anytime
+  killRequirement: number;
 }
 
 export interface WeaponDef {
@@ -116,9 +216,9 @@ export interface WeaponDef {
   index: number; // 1..30
   name: string;
   family: WeaponFamily;
-  rarity: 'common' | 'rare' | 'epic' | 'legendary' | 'mythic';
+  rarity: Rarity;
   damage: number;
-  cooldown: number; // seconds
+  cooldown: number;
   range: number;
   projectileSpeed: number;
   projectileCount: number;
@@ -126,9 +226,10 @@ export interface WeaponDef {
   critMult: number;
   knockback: number;
   effect: WeaponEffect;
+  attackPattern: AttackPattern;
   color: string;
   trailColor: string;
-  cost: number; // Magatama cost to unlock (0 for starter)
+  cost: number;
   description: string;
 }
 
@@ -148,10 +249,42 @@ export interface LevelUpgradeDef {
     | 'spiritRegen'
     | 'bonusProjectiles'
     | 'hpRegen'
-    | 'armorPct';
+    | 'armorPct'
+    | 'areaPct'
+    | 'xpMult'
+    | 'luckPct';
   value: number;
   accent: string;
   iconType: string;
+}
+
+export type SkillStatKey = 'area' | 'damage' | 'cooldown' | 'count';
+
+export interface DraftChoice {
+  uid: string;
+  kind: 'skill_new' | 'skill_upgrade' | 'skill_evolve' | 'skill_stat' | 'stat';
+  rarity: Rarity;
+  title: string;
+  subtitle: string;
+  description: string;
+  accent: string;
+  skillId?: string;
+  skillStatKey?: SkillStatKey;
+  skillStatValue?: number;
+  nextLevel?: number;
+  upgrade?: LevelUpgradeDef;
+  statMult?: number;
+}
+
+export interface ActiveSkillInstance {
+  skillId: string;
+  level: number; // 1..maxLevel
+  evolved: boolean;
+  timer: number;
+  bonusDamagePct?: number;
+  bonusAreaPct?: number;
+  bonusCdPct?: number;
+  bonusCount?: number;
 }
 
 export interface MetaUpgradeDef {
@@ -167,13 +300,28 @@ export interface MetaUpgradeDef {
 
 export interface WorldProp {
   id: number;
-  kind: 'tree' | 'bamboo' | 'rock' | 'torii' | 'lantern' | 'shrine' | 'boss_altar' | 'pillar' | 'pond';
+  kind:
+    | 'tree'
+    | 'bamboo'
+    | 'rock'
+    | 'torii'
+    | 'lantern'
+    | 'shrine'
+    | 'boss_altar'
+    | 'pillar'
+    | 'pond'
+    | 'lava_crack'
+    | 'rune_stone'
+    | 'maple_tree'
+    | 'ice_crystal'
+    | 'urn';
   x: number;
   y: number;
-  radius: number; // collision radius (0 = walkable / overhead)
+  radius: number;
   biome: BiomeId;
   variant: number;
-  bossIndex?: number; // for boss_altar (1..20)
+  bossIndex?: number;
+  broken?: boolean;
 }
 
 export interface WorldData {
@@ -196,12 +344,15 @@ export interface PersistentSave {
   bestScore: number;
   bestTier: number;
   bestKills: number;
+  selectedCharacter: CharacterId;
+  selectedStage: number;
+  clearedStages: Record<number, number>; // stageId -> clear count
   unlockedWeapons: string[];
   equippedSlots: string[]; // up to 5 quick-swap slots
   weaponLevels: Record<string, number>; // 1..10
   metaLevels: Record<string, number>; // permanent upgrades
-  discoveredGhosts: Record<string, number>; // ghostId -> kills
-  defeatedBosses: Record<string, number>; // bossId -> kills
+  discoveredGhosts: Record<string, number>;
+  defeatedBosses: Record<string, number>;
   muted: boolean;
 }
 
@@ -216,10 +367,38 @@ export interface BossHudState {
   phase: 1 | 2 | 3;
   tier: number;
   color: string;
+  isElite?: boolean;
+}
+
+export interface HudSkillState {
+  skillId: string;
+  name: string;
+  level: number;
+  maxLevel: number;
+  evolved: boolean;
+  color: string;
+  accentColor: string;
+  cooldownRatio: number; // 0..1 ready
+  bonusSummary?: string;
+}
+
+export interface ChestReward {
+  title: string;
+  description: string;
+  accent: string;
+  kind: 'coins' | 'skill_level' | 'evolve' | 'heal';
 }
 
 export interface HudSnapshot {
   phase: GamePhase;
+  characterId: CharacterId;
+  stageId: number;
+  stageName: string;
+  stageLoop: number;
+  buildLabel?: string;
+  buildColor?: string;
+  buildBonusText?: string;
+  weather: WeatherType;
   hp: number;
   ghostHp: number;
   maxHp: number;
@@ -233,19 +412,25 @@ export interface HudSnapshot {
   score: number;
   bestScore: number;
   kills: number;
+  enemyCount: number;
   combo: number;
   comboTimer: number;
-  difficultyTier: number; // 1..20
+  difficultyTier: number;
+  waveNumber: number;
   biome: BiomeId;
   elapsed: number;
   activeSlot: number;
   equippedSlots: string[];
-  dashReadyRatio: number; // 0..1
+  activeSkills: HudSkillState[];
+  autoAttack: boolean;
+  dashReadyRatio: number;
   ultReady: boolean;
+  rerollsLeft: number;
   boss: BossHudState | null;
   bossesDefeatedCount: number;
   discoveredGhostCount: number;
-  levelUpChoices: LevelUpgradeDef[];
+  draftChoices: DraftChoice[];
+  chestRewards: ChestReward[];
   outcome: 'none' | 'victory' | 'defeat';
   nextBossIndex: number;
   nextBossKillsLeft: number;
@@ -259,6 +444,7 @@ export interface HudSnapshot {
 export interface PlayerStatsSnapshot {
   damageMult: number;
   attackSpeedMult: number;
+  areaMult: number;
   critChance: number;
   critMult: number;
   maxHp: number;
@@ -270,4 +456,6 @@ export interface PlayerStatsSnapshot {
   hpRegen: number;
   armorPct: number;
   coinMult: number;
+  xpMult: number;
+  luckPct: number;
 }

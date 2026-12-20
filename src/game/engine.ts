@@ -1,49 +1,82 @@
 import { soundEngine } from './audio';
 import {
+  ACTIVE_SKILLS,
   BIOME_LABELS,
   BOSSES,
-  LEVEL_UPGRADES,
+  GHOSTS,
   META_UPGRADES,
+  STAGES,
   getBossByIndex,
+  getCharacterById,
+  getSkillById,
+  getStageById,
   getWeaponById,
 } from './catalog';
 import {
+  MAX_BUILD_SKILLS,
   applyLevelUpgrade,
   calculateAttackDamage,
+  computeBuildSynergy,
   computeDifficultyTier,
   computeMetaUpgradeCost,
   computePlayerStatsFromSave,
   computeWeaponUpgradeCost,
+  formatSkillBonusSummary,
   getNextUnbeatenBossIndex,
+  getSkillArea,
+  getSkillCooldown,
+  getSkillCount,
+  getSkillDamage,
   getWeaponCooldownAtLevel,
   getXpToNextLevel,
   loadSave,
   persistSave,
+  pickGhostPoolForRange,
   pickGhostPoolForTier,
+  rollDraftChoices,
   unlockWeaponInSave,
 } from './rules';
 import {
   computeOrbitSlot,
   drawCelestialRibbons,
+  drawDomainNova,
+  drawGreatCleaveWave,
+  drawJudradjimPillar,
+  drawKaguneBackTentacles,
+  drawKaguneLash,
+  drawMageHalo,
+  drawOrnateMagicCircle,
+  drawPortalGate,
   drawRisingAuraWisps,
   drawSakugaEffect,
+  drawStarFlare,
+  drawTaperedCrescent,
+  drawZoltraakBeam,
   getSakugaProfile,
   renderImpactFrame,
   type SakugaFxStyle,
 } from './sakuga';
 import { SpriteAtlas } from './sprites';
 import type {
+  ActiveSkillDef,
+  ActiveSkillInstance,
   BiomeId,
   BossDef,
   BossPattern,
+  CharacterId,
+  ChestReward,
+  DraftChoice,
   GamePhase,
   GhostDef,
+  HudSkillState,
   HudSnapshot,
-  LevelUpgradeDef,
   PersistentSave,
   PlayerStatsSnapshot,
+  StageDef,
   WeaponDef,
+  WeaponEffect,
   WorldData,
+  WorldProp,
 } from './types';
 import {
   WORLD_CENTER_X,
@@ -57,6 +90,8 @@ import {
 interface EnemyEntity {
   id: number;
   isBoss: boolean;
+  isElite?: boolean;
+  ascension?: number;
   ghostDef?: GhostDef;
   bossDef?: BossDef;
   x: number;
@@ -99,12 +134,14 @@ interface ProjectileEntity {
   maxLife: number;
   color: string;
   trailColor: string;
+  secondaryColor?: string;
   weapon?: WeaponDef;
+  effect?: WeaponEffect;
   pierceLeft: number;
   hitIds: Set<number>;
   returning: boolean;
   angle: number;
-  shape: 'ofuda' | 'shuriken' | 'arrow' | 'orb' | 'petal';
+  shape: 'ofuda' | 'shuriken' | 'arrow' | 'orb' | 'petal' | 'blade' | 'wave';
 }
 
 interface SlashVfx {
@@ -113,14 +150,42 @@ interface SlashVfx {
   angle: number;
   arc: number;
   radius: number;
+  width?: number;
   life: number;
   maxLife: number;
   color: string;
   trailColor: string;
-  kind: 'crescent' | 'thrust' | 'ring' | 'x_cleave' | 'mandala_burst' | 'sakuga';
+  accentColor?: string;
+  kind:
+    | 'crescent'
+    | 'thrust'
+    | 'ring'
+    | 'x_cleave'
+    | 'mandala_burst'
+    | 'sakuga'
+    | 'kagune_lash'
+    | 'zoltraak_beam'
+    | 'judradjim_pillar'
+    | 'great_wave'
+    | 'domain_nova'
+    | 'portal_gate';
   intensity?: number;
   fxStyle?: SakugaFxStyle;
   secondaryColor?: string;
+}
+
+interface PendingImpact {
+  x: number;
+  y: number;
+  radius: number;
+  damage: number;
+  life: number;
+  maxLife: number;
+  color: string;
+  secondaryColor: string;
+  accentColor: string;
+  effect: WeaponEffect;
+  isLightning: boolean;
 }
 
 interface GroundMark {
@@ -201,7 +266,7 @@ interface PickupEntity {
   y: number;
   vx: number;
   vy: number;
-  kind: 'xp' | 'coin' | 'heal';
+  kind: 'xp' | 'coin' | 'heal' | 'magnet' | 'chest' | 'bomb';
   value: number;
   life: number;
 }
@@ -217,10 +282,15 @@ interface Particle {
   life: number;
   maxLife: number;
   gravity: number;
-  kind: 'spark' | 'petal' | 'ring' | 'smoke' | 'ember' | 'snow';
+  kind: 'spark' | 'petal' | 'ring' | 'smoke' | 'ember' | 'snow' | 'rain';
 }
 
-const MAX_PARTICLES = 900;
+const MAX_PARTICLES = 520;
+const PROP_BUCKET_SIZE = 512;
+const MAX_SLASHES = 64;
+const MAX_LIGHTNINGS = 16;
+const MAX_FLOATING_TEXTS = 28;
+const MAX_PICKUPS = 140;
 
 export class YokaiGameEngine {
   private canvas: HTMLCanvasElement;
@@ -241,6 +311,7 @@ export class YokaiGameEngine {
   private elapsed = 0;
   private titleTime = 0;
   private hitstop = 0;
+  private eliteHitstopCd = 0;
   private trauma = 0;
   private screenFlash = 0;
   private screenFlashColor = '#ffffff';
@@ -252,6 +323,8 @@ export class YokaiGameEngine {
   private impactFrameAccent = '#fde047';
   private groundMarks: GroundMark[] = [];
   private hudEmitTimer = 0;
+  private saveDirty = false;
+  private saveFlushTimer = 2.0;
   private resizeObserver: ResizeObserver | null = null;
   private viewW = 1280;
   private viewH = 720;
@@ -295,22 +368,44 @@ export class YokaiGameEngine {
   private psychicLagY = 0;
   private psychicTime = 0;
 
-  // Run metrics
+  // Run metrics & Vampire Survivors systems
+  private selectedCharacter: CharacterId = 'akari';
+  private selectedStage = 1;
+  private stageDef: StageDef = getStageById(1);
+  private worldSeed = 20261220;
+  private autoAttack = true;
+  private activeSkills: ActiveSkillInstance[] = [];
+  private maxActiveSkills = MAX_BUILD_SKILLS;
+  private orbitalHitTimers = new Map<number, number>();
+  private pendingImpacts: PendingImpact[] = [];
   private kills = 0;
   private runCoins = 0;
   private score = 0;
   private combo = 0;
   private comboTimer = 0;
   private difficultyTier = 1;
+  private waveNumber = 1;
+  private stageWaveCount = 0;
+  private waveTimer = 18;
+  private stageKills = 0;
+  private stageBossesDefeated = 0;
+  private stageTransitionTimer = 0;
   private bossesDefeatedThisRun = 0;
-  private levelUpChoices: LevelUpgradeDef[] = [];
-  private spawnTimer = 0.8;
+  private stageBossDefeated = false;
+  private draftChoices: DraftChoice[] = [];
+  private chestRewards: ChestReward[] = [];
+  private rerollsLeft = 3;
+  private spawnTimer = 0.6;
+  private pendingGhostSpawns: Array<{ x: number; y: number; tierOverride?: number; isElite?: boolean }> = [];
+  private ghostBiomePoolCache = new Map<string, GhostDef[]>();
   private nextEntityId = 1;
   private bannerText: string | null = null;
   private bannerSub: string | null = null;
   private bannerTimer = 0;
   private defeatedLastBossDelay = 0;
   private bossAutoSpawnedIndices = new Set<number>();
+  private lightningFlash = 0;
+  private weatherTimer = 0;
 
   // Camera
   private camX = WORLD_CENTER_X;
@@ -337,15 +432,22 @@ export class YokaiGameEngine {
 
   // Ambient world particles timer
   private ambientTimer = 0;
-  private attackTokenLimit = 4;
+  private attackTokenLimit = 6;
   private shrineCooldown = 0;
 
-  // Performance caches (zero per-frame gradient/noise allocations!)
+  // Performance caches (zero per-frame gradient/noise/bucket allocations!)
   private terrainCols = Math.ceil(WORLD_WIDTH / 64);
   private terrainRows = Math.ceil(WORLD_HEIGHT / 64);
   private biomeCache: BiomeId[] = [];
   private roadCache: Uint8Array = new Uint8Array(0);
+  private propBucketCols = Math.ceil(WORLD_WIDTH / PROP_BUCKET_SIZE);
+  private propBucketRows = Math.ceil(WORLD_HEIGHT / PROP_BUCKET_SIZE);
+  private propBuckets: WorldProp[][] = [];
+  private drawList: Array<{ y: number; prop: WorldProp | null; enemy: EnemyEntity | null; isPlayer: boolean }> = [];
+  private renderNow = 0;
   private glowSprite: HTMLCanvasElement;
+  private glowSpriteRose: HTMLCanvasElement;
+  private glowSpriteCyan: HTMLCanvasElement;
   private minimapBase: HTMLCanvasElement | null = null;
   private minimapTimer = 0;
 
@@ -362,36 +464,34 @@ export class YokaiGameEngine {
     this.onSaveUpdate = onSaveUpdate;
 
     this.save = loadSave();
+    this.selectedCharacter = 'akari';
+    this.save.selectedCharacter = 'akari';
+    this.selectedStage = this.save.selectedStage;
+    this.stageDef = getStageById(this.selectedStage);
     soundEngine.muted = this.save.muted;
-    this.pStats = computePlayerStatsFromSave(this.save);
-    this.world = generateWorld(20261220);
+    this.pStats = computePlayerStatsFromSave(this.save, 'akari');
+    this.world = generateWorld(this.worldSeed, this.selectedStage);
     this.atlas = new SpriteAtlas();
+    this.atlas.prebakeAllEnemies(GHOSTS, BOSSES);
+    this.rebuildWorldCaches();
 
-    // Precompute 64px terrain biome & road caches once
-    this.biomeCache = new Array(this.terrainCols * this.terrainRows);
-    this.roadCache = new Uint8Array(this.terrainCols * this.terrainRows);
-    for (let gy = 0; gy < this.terrainRows; gy++) {
-      for (let gx = 0; gx < this.terrainCols; gx++) {
-        const wx = gx * 64 + 32;
-        const wy = gy * 64 + 32;
-        const idx = gy * this.terrainCols + gx;
-        this.biomeCache[idx] = this.world.getBiomeAt(wx, wy);
-        this.roadCache[idx] = this.world.isRoadAt(wx, wy) ? 1 : 0;
-      }
-    }
-
-    // Pre-bake reusable lantern warm glow sprite
-    const gs = document.createElement('canvas');
-    gs.width = 128;
-    gs.height = 128;
-    const gctx = gs.getContext('2d')!;
-    const grad = gctx.createRadialGradient(64, 64, 4, 64, 64, 62);
-    grad.addColorStop(0, 'rgba(251, 191, 36, 0.28)');
-    grad.addColorStop(0.45, 'rgba(251, 146, 60, 0.11)');
-    grad.addColorStop(1, 'rgba(251, 191, 36, 0)');
-    gctx.fillStyle = grad;
-    gctx.fillRect(0, 0, 128, 128);
-    this.glowSprite = gs;
+    // Pre-bake reusable radial glow sprites (zero per-frame createRadialGradient!)
+    const bakeGlow = (r: number, g: number, b: number, innerA: number, midA: number) => {
+      const gs = document.createElement('canvas');
+      gs.width = 128;
+      gs.height = 128;
+      const gctx = gs.getContext('2d')!;
+      const grad = gctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+      grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${innerA})`);
+      grad.addColorStop(0.45, `rgba(${r}, ${g}, ${b}, ${midA})`);
+      grad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+      gctx.fillStyle = grad;
+      gctx.fillRect(0, 0, 128, 128);
+      return gs;
+    };
+    this.glowSprite = bakeGlow(251, 191, 36, 0.28, 0.11);
+    this.glowSpriteRose = bakeGlow(244, 63, 94, 0.28, 0.1);
+    this.glowSpriteCyan = bakeGlow(56, 189, 248, 0.26, 0.1);
 
     // Pre-allocate zero-GC particle pool
     for (let i = 0; i < MAX_PARTICLES; i++) {
@@ -439,8 +539,17 @@ export class YokaiGameEngine {
   public destroy() {
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     this.rafId = null;
+    this.atlas.cancelPrebake();
+    this.flushSaveIfDirty();
     this.unbindEvents();
     this.resizeObserver?.disconnect();
+  }
+
+  private flushSaveIfDirty(forceNotify = true) {
+    if (!this.saveDirty) return;
+    this.saveDirty = false;
+    persistSave(this.save);
+    if (forceNotify) this.onSaveUpdate({ ...this.save });
   }
 
   private syncBodyState() {
@@ -456,10 +565,112 @@ export class YokaiGameEngine {
     document.body.dataset.phase = this.phase;
   }
 
+  private rebuildWorldCaches() {
+    this.biomeCache = new Array(this.terrainCols * this.terrainRows);
+    this.roadCache = new Uint8Array(this.terrainCols * this.terrainRows);
+    for (let gy = 0; gy < this.terrainRows; gy++) {
+      for (let gx = 0; gx < this.terrainCols; gx++) {
+        const wx = gx * 64 + 32;
+        const wy = gy * 64 + 32;
+        const idx = gy * this.terrainCols + gx;
+        this.biomeCache[idx] = this.world.getBiomeAt(wx, wy);
+        this.roadCache[idx] = this.world.isRoadAt(wx, wy) ? 1 : 0;
+      }
+    }
+    // Build 512x512 spatial prop buckets for O(1) viewport & collision queries!
+    const totalBuckets = this.propBucketCols * this.propBucketRows;
+    this.propBuckets = new Array(totalBuckets);
+    for (let i = 0; i < totalBuckets; i++) this.propBuckets[i] = [];
+    for (let i = 0; i < this.world.props.length; i++) {
+      const p = this.world.props[i];
+      const bx = Math.max(0, Math.min(this.propBucketCols - 1, Math.floor(p.x / PROP_BUCKET_SIZE)));
+      const by = Math.max(0, Math.min(this.propBucketRows - 1, Math.floor(p.y / PROP_BUCKET_SIZE)));
+      this.propBuckets[by * this.propBucketCols + bx].push(p);
+    }
+    this.minimapBase = null;
+  }
+
+  private forEachPropInRect(minX: number, minY: number, maxX: number, maxY: number, fn: (p: WorldProp) => void) {
+    const bx0 = Math.max(0, Math.floor(minX / PROP_BUCKET_SIZE));
+    const bx1 = Math.min(this.propBucketCols - 1, Math.floor(maxX / PROP_BUCKET_SIZE));
+    const by0 = Math.max(0, Math.floor(minY / PROP_BUCKET_SIZE));
+    const by1 = Math.min(this.propBucketRows - 1, Math.floor(maxY / PROP_BUCKET_SIZE));
+    for (let by = by0; by <= by1; by++) {
+      const rowOff = by * this.propBucketCols;
+      for (let bx = bx0; bx <= bx1; bx++) {
+        const bucket = this.propBuckets[rowOff + bx];
+        for (let i = 0; i < bucket.length; i++) fn(bucket[i]);
+      }
+    }
+  }
+
+  public setCharacter(_charId: CharacterId) {
+    // Only Akari is playable for now
+    this.selectedCharacter = 'akari';
+    this.save = { ...this.save, selectedCharacter: 'akari' };
+    persistSave(this.save);
+    this.pStats = computePlayerStatsFromSave(this.save, 'akari');
+    this.onSaveUpdate({ ...this.save });
+    this.emitHud();
+  }
+
+  public setStage(stageId: number) {
+    const valid = STAGES.some((s) => s.id === stageId) ? stageId : 1;
+    this.selectedStage = valid;
+    this.stageDef = getStageById(valid);
+    this.save = { ...this.save, selectedStage: valid };
+    persistSave(this.save);
+    this.world = generateWorld(this.worldSeed + valid * 1337, valid);
+    this.rebuildWorldCaches();
+    if (this.phase === 'title') {
+      this.seedAmbientTitleWisps();
+    }
+    this.onSaveUpdate({ ...this.save });
+    this.emitHud();
+  }
+
+  public randomizeWorld() {
+    this.worldSeed = Math.floor(Math.random() * 9999999) + 1;
+    this.world = generateWorld(this.worldSeed, this.selectedStage);
+    this.rebuildWorldCaches();
+    if (this.phase === 'title') {
+      this.seedAmbientTitleWisps();
+    }
+    this.showBanner('Dunia Baru Terbentuk', `Benih #${this.worldSeed % 10000} · ${this.stageDef.name}`, 2.0);
+    this.emitHud();
+  }
+
+  public toggleAutoAttack() {
+    this.autoAttack = !this.autoAttack;
+    this.addFloatingText(
+      this.px,
+      this.py - 32,
+      this.autoAttack ? 'AUTO: ON' : 'AUTO: OFF',
+      this.autoAttack ? '#6ee7b7' : '#fda4af',
+      1.0,
+      false
+    );
+    this.emitHud();
+  }
+
   public startNewRun() {
     soundEngine.unlock();
     this.save = loadSave();
-    this.pStats = computePlayerStatsFromSave(this.save);
+    this.selectedCharacter = 'akari';
+    this.save.selectedCharacter = 'akari';
+    this.selectedStage = this.save.selectedStage;
+    this.stageDef = getStageById(this.selectedStage);
+    const char = getCharacterById('akari');
+
+    // Regenerate fresh urns & stage world on each run
+    this.world = generateWorld(this.worldSeed + this.selectedStage * 1337, this.selectedStage);
+    this.rebuildWorldCaches();
+
+    // Auto-select character starter weapon if already unlocked
+    const starterIdx = this.save.equippedSlots.indexOf(char.starterWeaponId);
+    this.activeSlot = starterIdx >= 0 ? starterIdx : 0;
+
+    this.pStats = computePlayerStatsFromSave(this.save, this.selectedCharacter);
     this.px = WORLD_CENTER_X;
     this.py = WORLD_CENTER_Y + 30;
     this.pvx = 0;
@@ -470,10 +681,9 @@ export class YokaiGameEngine {
     this.pSpirit = 100;
     this.pXp = 0;
     this.pLevel = 1;
-    this.activeSlot = 0;
     this.attackCooldown = 0;
     this.dashCooldownReset();
-    this.pInvuln = 0.6;
+    this.pInvuln = 0.8;
     this.pHitFlash = 0;
     this.attackAnimTimer = 0;
     this.attackSwingDir = 1;
@@ -481,15 +691,39 @@ export class YokaiGameEngine {
     this.psychicBlades = [];
     this.psychicLagX = 0;
     this.psychicLagY = 0;
+    this.orbitalHitTimers.clear();
+    this.pendingImpacts = [];
+    this.draftChoices = [];
+    this.chestRewards = [];
+    this.rerollsLeft = 3;
+
+    // Equip character's signature Vampire Survivors auto-cast skill at Lv.1
+    this.activeSkills = [
+      {
+        skillId: char.starterSkillId,
+        level: 1,
+        evolved: false,
+        timer: 0.45,
+      },
+    ];
+
     this.kills = 0;
     this.runCoins = 0;
     this.score = 0;
     this.combo = 0;
     this.comboTimer = 0;
     this.elapsed = 0;
-    this.difficultyTier = 1;
+    this.difficultyTier = Math.max(1, this.stageDef.recommendedTier);
+    this.waveNumber = 1;
+    this.stageWaveCount = 0;
+    this.waveTimer = 18;
+    this.stageKills = 0;
+    this.stageBossesDefeated = 0;
+    this.stageTransitionTimer = 0;
     this.bossesDefeatedThisRun = 0;
+    this.stageBossDefeated = false;
     this.bossAutoSpawnedIndices.clear();
+    this.ghostBiomePoolCache.clear();
     this.enemies = [];
     this.projectiles = [];
     this.slashes = [];
@@ -503,19 +737,30 @@ export class YokaiGameEngine {
     this.camX = this.px;
     this.camY = this.py;
     this.hitstop = 0;
+    this.eliteHitstopCd = 0;
     this.trauma = 0;
     this.speedLinesTimer = 0;
+    this.lightningFlash = 0;
     this.keys.clear();
     this.mouseDown = false;
-    this.spawnTimer = 0.5;
+    this.spawnTimer = 0.35;
+    this.pendingGhostSpawns = [];
+    this.saveFlushTimer = 2.0;
     this.phase = 'playing';
     this.syncBodyState();
-    this.showBanner('Perburuan Dimulai', 'Jelajahi kuil & kalahkan 20 Bos Yokai', 2.6);
+    this.showBanner(
+      `Stage ${this.stageDef.id}: ${this.stageDef.name}`,
+      `${char.name} · Yokai Tier ${this.stageDef.ghostTierMin ?? 1}-${this.stageDef.ghostTierMax ?? 8}`,
+      2.6
+    );
 
-    // Spawn an approachable welcoming trio of Tier-1 spirits slightly outside courtyard
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2 + 0.5;
-      this.spawnGhostAt(this.px + Math.cos(a) * 290, this.py + Math.sin(a) * 260, 1);
+    // Warm this stage's boss sprites up-front so boss spawn never stalls mid-frame
+    this.atlas.warmBosses(BOSSES, this.stageDef.bossIndexStart, this.stageDef.bossIndexEnd);
+
+    // Spawn an immediate wave using this stage's distinct enemy tier roster!
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + 0.35;
+      this.spawnGhostAt(this.px + Math.cos(a) * 300, this.py + Math.sin(a) * 255);
     }
 
     if (document.activeElement instanceof HTMLElement) {
@@ -535,6 +780,7 @@ export class YokaiGameEngine {
     if (next !== 'playing') {
       this.keys.clear();
       this.mouseDown = false;
+      this.flushSaveIfDirty();
     }
     this.syncBodyState();
     this.emitHud();
@@ -561,16 +807,158 @@ export class YokaiGameEngine {
     }
   }
 
-  public selectLevelUpgrade(upgrade: LevelUpgradeDef) {
+  public selectDraftChoice(choice: DraftChoice) {
     soundEngine.unlock();
     soundEngine.levelUp();
-    this.pStats = applyLevelUpgrade(this.pStats, upgrade);
-    if (upgrade.statKey === 'maxHp') {
-      this.pHp = Math.min(this.pStats.maxHp, this.pHp + upgrade.value);
-      this.pGhostHp = Math.max(this.pGhostHp, this.pHp);
+
+    if (choice.kind === 'stat' && choice.upgrade) {
+      const prevMax = this.pStats.maxHp;
+      this.pStats = applyLevelUpgrade(this.pStats, choice.upgrade, choice.statMult ?? 1);
+      if (choice.upgrade.statKey === 'maxHp') {
+        const gained = this.pStats.maxHp - prevMax;
+        this.pHp = Math.min(this.pStats.maxHp, this.pHp + gained);
+        this.pGhostHp = Math.max(this.pGhostHp, this.pHp);
+      }
+      this.addFloatingText(this.px, this.py - 32, choice.title, choice.accent, 1.15, true);
+    } else if (choice.skillId) {
+      const def = getSkillById(choice.skillId);
+      const existing = this.activeSkills.find((s) => s.skillId === choice.skillId);
+      if (choice.kind === 'skill_evolve' && existing) {
+        existing.evolved = true;
+        existing.level = def.maxLevel;
+        existing.timer = 0.08;
+        this.speedLinesTimer = 0.55;
+        this.screenFlash = 0.45;
+        this.screenFlashColor = '#fde047';
+        this.trauma = 0.65;
+        this.showBanner(`EVOLUSI: ${def.evolvedName}!`, def.evolvedDescription, 2.8);
+      } else if (choice.kind === 'skill_upgrade' && existing) {
+        existing.level = Math.min(def.maxLevel, existing.level + 1);
+        existing.timer = Math.min(existing.timer, 0.15);
+        this.addFloatingText(this.px, this.py - 32, `${def.name} Lv.${existing.level}`, def.color, 1.15, false);
+      } else if (choice.kind === 'skill_stat' && existing && choice.skillStatKey && choice.skillStatValue) {
+        const val = choice.skillStatValue;
+        if (choice.skillStatKey === 'area') existing.bonusAreaPct = (existing.bonusAreaPct ?? 0) + val;
+        else if (choice.skillStatKey === 'damage') existing.bonusDamagePct = (existing.bonusDamagePct ?? 0) + val;
+        else if (choice.skillStatKey === 'cooldown') existing.bonusCdPct = Math.min(0.55, (existing.bonusCdPct ?? 0) + val);
+        else if (choice.skillStatKey === 'count') existing.bonusCount = (existing.bonusCount ?? 0) + val;
+        existing.timer = Math.min(existing.timer, 0.1);
+        this.addFloatingText(this.px, this.py - 32, choice.title, choice.accent, 1.2, true);
+      } else if (choice.kind === 'skill_new' && !existing && this.activeSkills.length < this.maxActiveSkills) {
+        this.activeSkills.push({ skillId: def.id, level: 1, evolved: false, timer: 0.12 });
+        this.addFloatingText(this.px, this.py - 32, `BUILD: ${def.name}`, def.color, 1.2, true);
+      }
     }
-    this.spawnBurst(this.px, this.py, upgrade.accent, 22, 'spark');
+
+    this.spawnBurst(this.px, this.py, choice.accent, 26, 'spark');
+    this.draftChoices = [];
     this.phase = 'playing';
+    this.syncBodyState();
+    this.emitHud();
+  }
+
+  public rerollDraft() {
+    if (this.phase !== 'levelup' || this.rerollsLeft <= 0) return;
+    this.rerollsLeft -= 1;
+    this.draftChoices = rollDraftChoices(this.activeSkills, this.maxActiveSkills, this.pStats.luckPct);
+    soundEngine.pickup();
+    this.emitHud();
+  }
+
+  public closeChestModal() {
+    if (this.phase !== 'chest') return;
+    this.chestRewards = [];
+    this.phase = 'playing';
+    this.syncBodyState();
+    this.emitHud();
+  }
+
+  private openChest() {
+    soundEngine.bossDefeat();
+    const rewards: ChestReward[] = [];
+    const bonusCoins = Math.round((85 + this.waveNumber * 28) * this.pStats.coinMult * this.stageDef.coinMult);
+    this.runCoins += bonusCoins;
+    this.save.coins += bonusCoins;
+    rewards.push({
+      title: `+${bonusCoins} Magatama`,
+      description: 'Harta karun roh dari peti yokai elit.',
+      accent: '#fde047',
+      kind: 'coins',
+    });
+
+    // Try evolving a maxed skill first!
+    const evolvable = this.activeSkills.find((s) => {
+      const def = getSkillById(s.skillId);
+      return !s.evolved && s.level >= def.maxLevel;
+    });
+    if (evolvable) {
+      const def = getSkillById(evolvable.skillId);
+      evolvable.evolved = true;
+      evolvable.timer = 0.08;
+      rewards.push({
+        title: `EVOLUSI: ${def.evolvedName}`,
+        description: def.evolvedDescription,
+        accent: '#f43f5e',
+        kind: 'evolve',
+      });
+    } else {
+      // Otherwise level up a random owned skill or unlock a new one!
+      const upgradable = this.activeSkills.filter((s) => s.level < getSkillById(s.skillId).maxLevel);
+      if (upgradable.length > 0) {
+        const pick = upgradable[Math.floor(Math.random() * upgradable.length)];
+        const def = getSkillById(pick.skillId);
+        pick.level += 1;
+        pick.timer = 0.1;
+        rewards.push({
+          title: `${def.name} Lv.${pick.level}`,
+          description: `Naik level instan dari peti pusaka.`,
+          accent: def.color,
+          kind: 'skill_level',
+        });
+      } else if (this.activeSkills.length < this.maxActiveSkills) {
+        const owned = new Set(this.activeSkills.map((s) => s.skillId));
+        const pool = ACTIVE_SKILLS.filter((s) => !owned.has(s.id));
+        if (pool.length > 0) {
+          const def = pool[Math.floor(Math.random() * pool.length)];
+          this.activeSkills.push({ skillId: def.id, level: 1, evolved: false, timer: 0.15 });
+          rewards.push({
+            title: `Skill Baru: ${def.name}`,
+            description: def.description,
+            accent: def.color,
+            kind: 'skill_level',
+          });
+        }
+      } else if (this.activeSkills.length > 0) {
+        // When all 3 build slots are full & maxed, chests supercharge an owned skill!
+        const pick = this.activeSkills[Math.floor(Math.random() * this.activeSkills.length)];
+        const def = getSkillById(pick.skillId);
+        pick.bonusAreaPct = (pick.bonusAreaPct ?? 0) + 0.18;
+        pick.bonusDamagePct = (pick.bonusDamagePct ?? 0) + 0.22;
+        rewards.push({
+          title: `Supercharge: ${def.name}`,
+          description: '+18% Area & +22% Damage untuk build inti!',
+          accent: '#38bdf8',
+          kind: 'skill_level',
+        });
+      }
+    }
+
+    const heal = Math.round(this.pStats.maxHp * 0.35);
+    this.pHp = Math.min(this.pStats.maxHp, this.pHp + heal);
+    this.pGhostHp = Math.max(this.pGhostHp, this.pHp);
+    rewards.push({
+      title: `Pulih +${heal} HP`,
+      description: 'Energi spiritual mengisi kembali tubuhmu.',
+      accent: '#34d399',
+      kind: 'heal',
+    });
+
+    this.chestRewards = rewards;
+    this.phase = 'chest';
+    this.keys.clear();
+    this.mouseDown = false;
+    persistSave(this.save);
+    this.onSaveUpdate({ ...this.save });
     this.syncBodyState();
     this.emitHud();
   }
@@ -642,7 +1030,7 @@ export class YokaiGameEngine {
     persistSave(this.save);
     // Apply immediately to active run stats too!
     const oldMaxHp = this.pStats.maxHp;
-    this.pStats = computePlayerStatsFromSave(this.save);
+    this.pStats = computePlayerStatsFromSave(this.save, this.selectedCharacter);
     if (this.pStats.maxHp > oldMaxHp) {
       this.pHp += this.pStats.maxHp - oldMaxHp;
     }
@@ -770,19 +1158,35 @@ export class YokaiGameEngine {
     }
   }
 
-  private spawnGhostAt(x: number, y: number, tierOverride?: number) {
-    const tier = tierOverride ?? this.difficultyTier;
-    const pool = pickGhostPoolForTier(tier);
+  private spawnGhostAt(x: number, y: number, tierOverride?: number, isElite = false) {
+    // Use tight, distinct enemy rosters per Stage (with small vanguard chance on late waves)
+    const stageMin = this.stageDef.ghostTierMin ?? 1;
+    const stageMax = this.stageDef.ghostTierMax ?? 8;
+    const isVanguard = tierOverride === undefined && this.stageWaveCount >= 3 && stageMax < 8 && Math.random() < 0.2;
+    const useMin = tierOverride !== undefined ? tierOverride : isVanguard ? stageMax + 1 : stageMin;
+    const useMax = tierOverride !== undefined ? tierOverride : isVanguard ? stageMax + 1 : stageMax;
+    const pool = tierOverride !== undefined
+      ? pickGhostPoolForTier(tierOverride)
+      : pickGhostPoolForRange(useMin, useMax);
     const biome = this.world.getBiomeAt(x, y);
-    const biomeMatches = pool.filter((g) => g.biome === biome);
-    const list = biomeMatches.length >= 2 && Math.random() < 0.55 ? biomeMatches : pool;
+    const cacheKey = `${useMin}_${useMax}_${biome}`;
+    let biomeMatches = this.ghostBiomePoolCache.get(cacheKey);
+    if (!biomeMatches) {
+      biomeMatches = pool.filter((g) => g.biome === biome);
+      this.ghostBiomePoolCache.set(cacheKey, biomeMatches);
+    }
+    const list = biomeMatches.length >= 2 && Math.random() < 0.5 ? biomeMatches : pool;
     const def = list[Math.floor(Math.random() * list.length)];
-    const hpScale = 1 + (this.difficultyTier - 1) * 0.14;
+    const ascension = this.stageDef.loopLevel ?? 0;
+    const tierDelta = Math.max(0, this.difficultyTier - this.stageDef.recommendedTier);
+    const hpScale = (1 + tierDelta * 0.16) * this.stageDef.enemyHpMult * (isElite ? 4.2 : 1);
     const maxHp = Math.round(def.hp * hpScale);
 
     this.enemies.push({
       id: this.nextEntityId++,
       isBoss: false,
+      isElite,
+      ascension,
       ghostDef: def,
       x: Math.max(120, Math.min(WORLD_WIDTH - 120, x)),
       y: Math.max(120, Math.min(WORLD_HEIGHT - 120, y)),
@@ -791,9 +1195,9 @@ export class YokaiGameEngine {
       hp: maxHp,
       ghostHp: maxHp,
       maxHp,
-      radius: Math.round(14 * def.size),
-      speed: def.speed * (1 + (this.difficultyTier - 1) * 0.018),
-      damage: Math.round(def.damage * (1 + (this.difficultyTier - 1) * 0.06)),
+      radius: Math.round(14 * def.size * (isElite ? 1.48 : 1) * (1 + Math.min(0.24, ascension * 0.07))),
+      speed: def.speed * Math.min(2.15, (1 + tierDelta * 0.025) * this.stageDef.enemySpeedMult) * (isElite ? 1.15 : 1),
+      damage: Math.round(def.damage * (1 + tierDelta * 0.08) * this.stageDef.enemyDamageMult * (isElite ? 1.5 : 1)),
       facing: 1,
       hitFlash: 0,
       burnTimer: 0,
@@ -812,21 +1216,27 @@ export class YokaiGameEngine {
   }
 
   private spawnBossEntity(boss: BossDef, x: number, y: number) {
+    const ascension = this.stageDef.loopLevel ?? 0;
+    const hpMult = Math.pow(1.62, ascension) * (1 + Math.max(0, this.difficultyTier - this.stageDef.recommendedTier) * 0.08);
+    const speedMult = Math.min(1.85, 1 + ascension * 0.14);
+    const dmgMult = Math.pow(1.32, ascension);
+    const scaledHp = Math.round(boss.hp * hpMult);
     const radius = Math.round(18 * boss.scale * 0.62);
     this.enemies.push({
       id: this.nextEntityId++,
       isBoss: true,
+      ascension,
       bossDef: boss,
       x,
       y,
       vx: 0,
       vy: 0,
-      hp: boss.hp,
-      ghostHp: boss.hp,
-      maxHp: boss.hp,
+      hp: scaledHp,
+      ghostHp: scaledHp,
+      maxHp: scaledHp,
       radius,
-      speed: boss.speed,
-      damage: boss.damage,
+      speed: boss.speed * speedMult,
+      damage: Math.round(boss.damage * dmgMult),
       facing: 1,
       hitFlash: 0,
       burnTimer: 0,
@@ -844,12 +1254,70 @@ export class YokaiGameEngine {
     });
 
     soundEngine.bossSpawn();
-    this.trauma = 0.85;
-    this.speedLinesTimer = 0.65;
-    this.screenFlash = 0.4;
+    this.trauma = 0.72;
+    this.speedLinesTimer = 0.38;
+    this.screenFlash = 0.32;
     this.screenFlashColor = boss.accentColor;
-    this.showBanner(`BOS #${boss.index}: ${boss.name}`, boss.epithet, 3.0);
-    this.spawnBurst(x, y, boss.accentColor, 40, 'ember');
+    const loopTag = ascension > 0 ? ` [Alam +${ascension}]` : '';
+    this.showBanner(`BOS #${boss.index}: ${boss.name}${loopTag}`, boss.epithet, 3.0);
+    this.spawnBurst(x, y, boss.accentColor, 20, 'ember');
+    // Defer React HUD update to end of tick so it doesn't stall mid-update
+    this.hudEmitTimer = 0;
+  }
+
+  private advanceToNextStage() {
+    const nextStageId = this.stageDef.id + 1;
+    this.selectedStage = nextStageId;
+    this.stageDef = getStageById(nextStageId);
+    this.world = generateWorld(this.worldSeed + nextStageId * 1337, nextStageId);
+    this.rebuildWorldCaches();
+    this.ghostBiomePoolCache.clear();
+    this.pendingGhostSpawns = [];
+    this.enemies = [];
+    this.projectiles = [];
+    this.telegraphs = [];
+    this.lightnings = [];
+    this.slashes = [];
+    this.pickups = [];
+    this.px = WORLD_CENTER_X;
+    this.py = WORLD_CENTER_Y + 20;
+    this.camX = this.px;
+    this.camY = this.py;
+    this.pInvuln = Math.max(this.pInvuln, 2.2);
+    this.pHp = Math.min(this.pStats.maxHp, this.pHp + Math.round(this.pStats.maxHp * 0.35));
+    this.stageWaveCount = 0;
+    this.stageKills = 0;
+    this.stageBossesDefeated = 0;
+    this.stageBossDefeated = false;
+    this.bossAutoSpawnedIndices.clear();
+    this.waveTimer = 18;
+    this.spawnTimer = 0.5;
+    this.difficultyTier = Math.max(this.difficultyTier + 1, this.stageDef.recommendedTier);
+    this.save.bestTier = Math.max(this.save.bestTier, this.difficultyTier);
+    this.saveDirty = true;
+
+    soundEngine.levelUp();
+    this.screenFlash = 0.55;
+    this.screenFlashColor = this.stageDef.accentColor;
+    this.speedLinesTimer = 0.7;
+    const msTag =
+      this.stageDef.milestone === 'calamity'
+        ? '☠ ALAM BENCANA · '
+        : this.stageDef.milestone === 'elite'
+        ? '★ GERBANG ELIT · '
+        : '';
+    this.showBanner(
+      `${msTag}STAGE ${this.stageDef.id}: ${this.stageDef.name}`,
+      this.stageDef.subtitle,
+      3.0
+    );
+
+    this.atlas.warmBosses(BOSSES, this.stageDef.bossIndexStart, this.stageDef.bossIndexEnd);
+
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + 0.35;
+      this.spawnGhostAt(this.px + Math.cos(a) * 320, this.py + Math.sin(a) * 265);
+    }
     this.emitHud();
   }
 
@@ -888,6 +1356,18 @@ export class YokaiGameEngine {
       return;
     }
 
+    if (this.phase === 'levelup') {
+      if (key === '1' && this.draftChoices[0]) this.selectDraftChoice(this.draftChoices[0]);
+      else if (key === '2' && this.draftChoices[1]) this.selectDraftChoice(this.draftChoices[1]);
+      else if (key === '3' && this.draftChoices[2]) this.selectDraftChoice(this.draftChoices[2]);
+      else if (key === 'r') this.rerollDraft();
+      return;
+    }
+    if (this.phase === 'chest') {
+      if (key === 'enter' || key === ' ' || key === 'escape') this.closeChestModal();
+      return;
+    }
+
     if (this.phase !== 'playing') return;
 
     this.keys.add(key);
@@ -897,6 +1377,9 @@ export class YokaiGameEngine {
     }
     if (key === 'j') {
       this.attackBuffer = 0.14;
+    }
+    if (key === 'r') {
+      this.toggleAutoAttack();
     }
     if (key === 'q' || key === 'e') {
       this.triggerUltimate();
@@ -979,7 +1462,7 @@ export class YokaiGameEngine {
 
   private handleResize() {
     const rect = this.canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     this.viewW = Math.max(320, Math.round(rect.width || window.innerWidth));
     this.viewH = Math.max(240, Math.round(rect.height || window.innerHeight));
     this.canvas.width = Math.round(this.viewW * dpr);
@@ -1077,6 +1560,8 @@ export class YokaiGameEngine {
     }
 
     this.elapsed += dt;
+    this.eliteHitstopCd = Math.max(0, this.eliteHitstopCd - dt);
+    this.lightningFlash = Math.max(0, this.lightningFlash - dt * 2.5);
     this.shrineCooldown = Math.max(0, this.shrineCooldown - dt);
     this.pInvuln = Math.max(0, this.pInvuln - dt);
     this.pHitFlash = Math.max(0, this.pHitFlash - dt);
@@ -1096,27 +1581,82 @@ export class YokaiGameEngine {
       if (this.comboTimer <= 0) this.combo = 0;
     }
 
-    // Update progressive difficulty tier
-    const newTier = computeDifficultyTier(this.kills, this.elapsed, this.bossesDefeatedThisRun);
-    if (newTier > this.difficultyTier) {
-      this.difficultyTier = newTier;
-      this.showBanner(`Tingkat Bahaya ${newTier}`, 'Yokai lebih kuat mulai bermunculan', 2.2);
+    // Pending endless stage transition timer (cleanly tied to sim clock, pause-safe)
+    if (this.stageTransitionTimer > 0) {
+      this.stageTransitionTimer -= dt;
+      this.updateParticles(dt);
+      this.updateSlashes(dt);
+      this.updateFloatingTexts(dt);
+      this.updatePickups(dt);
+      if (this.stageTransitionTimer <= 0) {
+        this.advanceToNextStage();
+      }
+      return;
     }
 
-    // Natural Boss Awakening on kill milestone
-    const nextBossIdx = getNextUnbeatenBossIndex(this.save.defeatedBosses);
-    const nextBoss = getBossByIndex(nextBossIdx);
+    // Vampire Survivors Wave Director: snappy 18s waves to climb Stage 1 -> 100+ relentlessly!
+    this.waveTimer -= dt;
+    if (this.waveTimer <= 0) {
+      this.waveNumber += 1;
+      this.stageWaveCount += 1;
+      this.waveTimer = 18;
+      const eliteAngle = Math.random() * Math.PI * 2;
+      // Spawn stage final boss when this stage's target waves hit (avoid stacking elite + boss on the exact same frame)
+      const hasActiveBoss = this.enemies.some((e) => e.isBoss && e.state !== 'ko');
+      const spawningStageBoss = !hasActiveBoss && !this.stageBossDefeated && this.stageWaveCount >= this.stageDef.targetWaves;
+      const burst = Math.min(18, 5 + this.stageWaveCount + Math.floor((this.stageDef.loopLevel ?? 0) * 1.2) + (this.stageDef.milestone === 'calamity' ? 4 : 0));
+      for (let i = 0; i < burst; i++) {
+        const a = (i / burst) * Math.PI * 2;
+        this.pendingGhostSpawns.push({ x: this.px + Math.cos(a) * 440, y: this.py + Math.sin(a) * 350 });
+      }
+      if (spawningStageBoss) {
+        this.summonBoss(this.stageDef.bossIndexEnd);
+      } else {
+        this.spawnGhostAt(
+          this.px + Math.cos(eliteAngle) * 340,
+          this.py + Math.sin(eliteAngle) * 280,
+          undefined,
+          true
+        );
+        this.showBanner(`Gelombang ${this.waveNumber}`, 'Yokai Elit muncul — jatuhkan Peti Pusaka!', 2.0);
+      }
+    }
+
+    // Update uncapped progressive difficulty tier
+    const newTier = Math.max(
+      this.stageDef.recommendedTier,
+      computeDifficultyTier(this.kills, this.elapsed, this.bossesDefeatedThisRun)
+    );
+    if (newTier > this.difficultyTier) {
+      this.difficultyTier = newTier;
+    }
+
+    // Natural Boss Awakening per stage (snappy boss pacing for Stage 1 -> 100+!)
+    const stageBossSpan = Math.max(1, this.stageDef.bossIndexEnd - this.stageDef.bossIndexStart + 1);
+    const nextStageBossIdx = this.stageDef.id >= 6
+      ? this.stageDef.bossIndexEnd
+      : Math.min(
+          this.stageDef.bossIndexEnd,
+          this.stageDef.bossIndexStart + Math.min(stageBossSpan - 1, this.stageBossesDefeated)
+        );
     const hasActiveBoss = this.enemies.some((e) => e.isBoss && e.state !== 'ko');
+    const stageKillGoal =
+      this.stageDef.id >= 6
+        ? 26 + Math.min(24, Math.floor(this.stageDef.id * 0.4))
+        : (this.stageBossesDefeated + 1) * (18 + this.stageDef.id * 3);
     if (
       !hasActiveBoss &&
-      !this.bossAutoSpawnedIndices.has(nextBossIdx) &&
-      this.kills >= nextBoss.killRequirement
+      !this.stageBossDefeated &&
+      !this.bossAutoSpawnedIndices.has(nextStageBossIdx) &&
+      this.stageKills >= stageKillGoal
     ) {
-      this.bossAutoSpawnedIndices.add(nextBossIdx);
-      this.summonBoss(nextBossIdx);
+      this.bossAutoSpawnedIndices.add(nextStageBossIdx);
+      this.summonBoss(nextStageBossIdx);
     }
 
     this.updatePlayer(dt);
+    this.updateActiveSkills(dt);
+    this.updatePendingImpacts(dt);
     this.updatePsychicWeapons(dt);
     this.updateSpawning(dt);
     this.updateEnemies(dt);
@@ -1138,10 +1678,17 @@ export class YokaiGameEngine {
     this.camX = Math.max(this.viewW / 2, Math.min(WORLD_WIDTH - this.viewW / 2, this.camX));
     this.camY = Math.max(this.viewH / 2, Math.min(WORLD_HEIGHT - this.viewH / 2, this.camY));
 
-    // Throttled HUD emission (~15 Hz)
+    // Periodic background save flush so kills/pickups never stall frames
+    this.saveFlushTimer -= dt;
+    if (this.saveFlushTimer <= 0) {
+      this.saveFlushTimer = 2.0;
+      this.flushSaveIfDirty(false);
+    }
+
+    // Throttled HUD emission (~10 Hz)
     this.hudEmitTimer -= dt;
     if (this.hudEmitTimer <= 0) {
-      this.hudEmitTimer = 0.066;
+      this.hudEmitTimer = 0.1;
       this.emitHud();
     }
   }
@@ -1215,12 +1762,11 @@ export class YokaiGameEngine {
     this.px = Math.max(48, Math.min(WORLD_WIDTH - 48, this.px));
     this.py = Math.max(48, Math.min(WORLD_HEIGHT - 48, this.py));
     const playerRadius = 13;
-    for (let i = 0; i < this.world.props.length; i++) {
-      const p = this.world.props[i];
-      if (p.radius <= 0) continue;
+    this.forEachPropInRect(this.px - 52, this.py - 52, this.px + 52, this.py + 52, (p) => {
+      if (p.radius <= 0 || (p.kind === 'urn' && p.broken)) return;
       const dx = this.px - p.x;
       const dy = this.py - p.y;
-      if (Math.abs(dx) > 48 || Math.abs(dy) > 48) continue;
+      if (Math.abs(dx) > 48 || Math.abs(dy) > 48) return;
       const d = Math.hypot(dx, dy);
       const minD = playerRadius + p.radius;
       if (d > 0.001 && d < minD) {
@@ -1228,7 +1774,7 @@ export class YokaiGameEngine {
         this.px += (dx / d) * push;
         this.py += (dy / d) * push;
       }
-    }
+    });
 
     const moved = Math.hypot(this.px - oldX, this.py - oldY);
     this.pAnimDist += moved;
@@ -1245,9 +1791,9 @@ export class YokaiGameEngine {
       this.pFacing = ix >= 0 ? 1 : -1;
     }
 
-    // Attack execution (supports held mouse, held J, or buffered edge)
+    // Attack execution (supports Vampire Survivors auto-attack, held mouse, held J, or buffered edge)
     if (
-      (this.mouseDown || this.keys.has('j') || this.attackBuffer > 0) &&
+      (this.autoAttack || this.mouseDown || this.keys.has('j') || this.attackBuffer > 0) &&
       this.attackCooldown <= 0
     ) {
       this.attackBuffer = 0;
@@ -1256,23 +1802,489 @@ export class YokaiGameEngine {
   }
 
   private getAimAngle(): number {
+    // When holding mouse down, always respect manual cursor aim
+    if (this.mouseDown && this.pointerActive) {
+      const w = this.screenToWorld(this.mouseScreenX, this.mouseScreenY);
+      return Math.atan2(w.y - this.py, w.x - this.px);
+    }
+    // Auto-aim closest enemy when auto-attack is active or keyboard-only
+    if (this.autoAttack || !this.pointerActive) {
+      let best: EnemyEntity | null = null;
+      let bestDist = 640;
+      for (const e of this.enemies) {
+        if (e.state === 'ko') continue;
+        const d = Math.hypot(e.x - this.px, e.y - this.py);
+        if (d < bestDist) {
+          bestDist = d;
+          best = e;
+        }
+      }
+      if (best) return Math.atan2(best.y - this.py, best.x - this.px);
+    }
     if (this.pointerActive) {
       const w = this.screenToWorld(this.mouseScreenX, this.mouseScreenY);
       return Math.atan2(w.y - this.py, w.x - this.px);
     }
-    // Auto-aim closest enemy if keyboard-only
+    return this.pFacing >= 0 ? 0 : Math.PI;
+  }
+
+  private findNearestEnemy(maxRange = 680, excludeIds?: Set<number>): EnemyEntity | null {
     let best: EnemyEntity | null = null;
-    let bestDist = 520;
+    let bestDist = maxRange;
     for (const e of this.enemies) {
       if (e.state === 'ko') continue;
+      if (excludeIds && excludeIds.has(e.id)) continue;
       const d = Math.hypot(e.x - this.px, e.y - this.py);
       if (d < bestDist) {
         bestDist = d;
         best = e;
       }
     }
-    if (best) return Math.atan2(best.y - this.py, best.x - this.px);
-    return this.pFacing >= 0 ? 0 : Math.PI;
+    return best;
+  }
+
+  private breakUrnsInRadius(cx: number, cy: number, radius: number) {
+    const rPad = radius + 34;
+    this.forEachPropInRect(cx - rPad, cy - rPad, cx + rPad, cy + rPad, (p) => {
+      if (p.kind !== 'urn' || p.broken) return;
+      if (Math.hypot(p.x - cx, p.y - cy) <= radius + p.radius + 10) {
+        p.broken = true;
+        this.spawnBurst(p.x, p.y - 6, '#fde68a', 10, 'spark');
+        soundEngine.hit(false);
+        const r = Math.random();
+        if (r < 0.08) {
+          this.pickups.push({ x: p.x, y: p.y, vx: 0, vy: -30, kind: 'magnet', value: 1, life: 45 });
+        } else if (r < 0.14) {
+          this.pickups.push({ x: p.x, y: p.y, vx: 0, vy: -30, kind: 'bomb', value: 1, life: 45 });
+        } else if (r < 0.34) {
+          this.pickups.push({ x: p.x, y: p.y, vx: 0, vy: -25, kind: 'heal', value: 30, life: 40 });
+        } else {
+          this.pickups.push({ x: p.x, y: p.y, vx: (Math.random() - 0.5) * 40, vy: -25, kind: 'coin', value: Math.round(18 * this.stageDef.coinMult), life: 40 });
+        }
+      }
+    });
+  }
+
+  private triggerBombNova() {
+    soundEngine.bossDefeat();
+    this.speedLinesTimer = 0.65;
+    this.screenFlash = 0.55;
+    this.screenFlashColor = '#fde047';
+    this.trauma = 0.9;
+    this.slashes.push({
+      x: this.px,
+      y: this.py - 8,
+      angle: 0,
+      arc: Math.PI * 2,
+      radius: 420,
+      life: 0.65,
+      maxLife: 0.65,
+      color: '#f43f5e',
+      trailColor: '#fb7185',
+      accentColor: '#fde047',
+      secondaryColor: '#ffffff',
+      kind: 'domain_nova',
+    });
+    for (const e of this.enemies) {
+      if (e.state === 'ko') continue;
+      const dist = Math.hypot(e.x - this.px, e.y - this.py);
+      if (dist <= 620) {
+        if (e.isBoss) {
+          this.damageEnemy(e, Math.round(e.maxHp * 0.14), true, e.x - this.px, e.y - this.py, 120);
+        } else {
+          this.killEnemy(e);
+        }
+      }
+    }
+    this.showBanner('LEDakan SEGEL!', 'Seluruh yokai di sekitar lenyap!', 1.8);
+  }
+
+  // Vampire Survivors Auto-Cast Active Skills Engine (all 12 anime skills + Evolutions!)
+  private updateActiveSkills(dt: number) {
+    // Decay orbital hit cooldowns
+    for (const [eid, cd] of this.orbitalHitTimers.entries()) {
+      const next = cd - dt;
+      if (next <= 0) this.orbitalHitTimers.delete(eid);
+      else this.orbitalHitTimers.set(eid, next);
+    }
+
+    const synergy = computeBuildSynergy(this.activeSkills);
+    for (const inst of this.activeSkills) {
+      const def = getSkillById(inst.skillId);
+
+      // Continuous orbiting saw/sword damage check!
+      if (def.pattern === 'orbital_saws') {
+        const count = getSkillCount(def, inst.level, inst.evolved, this.pStats.bonusProjectiles, inst.bonusCount ?? 0, synergy.extraCount);
+        const orbitR = getSkillArea(def, inst.level, inst.evolved, this.pStats.areaMult, inst.bonusAreaPct ?? 0, synergy.areaMult);
+        const dmg = Math.round(getSkillDamage(def, inst.level, inst.evolved, inst.bonusDamagePct ?? 0, synergy.dmgMult) * this.pStats.damageMult);
+        const spd = inst.evolved ? 3.8 : 2.6;
+        const baseT = this.psychicTime * spd;
+        for (let b = 0; b < count; b++) {
+          const a = baseT + (b / count) * Math.PI * 2;
+          const bx = this.px + Math.cos(a) * orbitR;
+          const by = this.py + Math.sin(a) * orbitR * 0.78 - 10;
+          this.breakUrnsInRadius(bx, by, 24);
+          for (const e of this.enemies) {
+            if (e.state === 'ko' || this.orbitalHitTimers.has(e.id)) continue;
+            if (Math.hypot(e.x - bx, e.y - by) <= e.radius + (inst.evolved ? 28 : 20)) {
+              this.orbitalHitTimers.set(e.id, inst.evolved ? 0.2 : 0.34);
+              const isCrit = Math.random() < this.pStats.critChance + 0.12;
+              this.damageEnemy(e, isCrit ? Math.round(dmg * 1.6) : dmg, isCrit, e.x - this.px, e.y - this.py, 110);
+            }
+          }
+        }
+        inst.timer = 0.05;
+        continue;
+      }
+
+      inst.timer -= dt;
+      if (inst.timer <= 0) {
+        const cd = getSkillCooldown(def, inst.level, inst.evolved, this.pStats.attackSpeedMult, inst.bonusCdPct ?? 0, synergy.cdMult);
+        inst.timer = cd;
+        this.castActiveSkill(def, inst, synergy);
+      }
+    }
+  }
+
+  private castActiveSkill(
+    def: ActiveSkillDef,
+    inst: ActiveSkillInstance,
+    synergy = computeBuildSynergy(this.activeSkills)
+  ) {
+    const dmg = Math.round(getSkillDamage(def, inst.level, inst.evolved, inst.bonusDamagePct ?? 0, synergy.dmgMult) * this.pStats.damageMult);
+    const area = getSkillArea(def, inst.level, inst.evolved, this.pStats.areaMult, inst.bonusAreaPct ?? 0, synergy.areaMult);
+    const count = getSkillCount(def, inst.level, inst.evolved, this.pStats.bonusProjectiles, inst.bonusCount ?? 0, synergy.extraCount);
+    const baseAngle = this.getAimAngle();
+
+    switch (def.pattern) {
+      case 'kagune_lash': {
+        soundEngine.slash(0.78 + Math.random() * 0.2);
+        const len = area * 1.25;
+        const spread = inst.evolved ? Math.PI * 1.65 : Math.PI * 0.92;
+        for (let i = 0; i < count; i++) {
+          const offset = count === 1 ? 0 : (i / (count - 1) - 0.5) * spread;
+          const a = baseAngle + offset + (Math.random() - 0.5) * 0.12;
+          this.slashes.push({
+            x: this.px,
+            y: this.py - 16,
+            angle: a,
+            arc: 0.36,
+            radius: len,
+            life: 0.28,
+            maxLife: 0.28,
+            color: def.color,
+            trailColor: def.color,
+            secondaryColor: def.secondaryColor,
+            accentColor: def.accentColor,
+            kind: 'kagune_lash',
+          });
+          this.hitLineEnemies(this.px, this.py, a, len, 32, dmg, def.effect, inst.evolved ? 150 : 90);
+          this.breakUrnsInRadius(this.px + Math.cos(a) * len * 0.6, this.py + Math.sin(a) * len * 0.6, 56);
+        }
+        break;
+      }
+
+      case 'zoltraak_beam': {
+        soundEngine.shoot(0.65);
+        const beamLen = area * 2.15;
+        const beamW = (inst.evolved ? 28 : 16) * Math.min(1.65, this.pStats.areaMult);
+        for (let i = 0; i < count; i++) {
+          const spread = count === 1 ? 0 : (i / (count - 1) - 0.5) * (inst.evolved ? 1.15 : 0.48);
+          const a = baseAngle + spread;
+          this.slashes.push({
+            x: this.px,
+            y: this.py - 16,
+            angle: a,
+            arc: 0,
+            radius: beamLen,
+            width: beamW,
+            life: 0.36,
+            maxLife: 0.36,
+            color: def.color,
+            trailColor: def.color,
+            secondaryColor: def.secondaryColor,
+            accentColor: def.accentColor,
+            kind: 'zoltraak_beam',
+          });
+          this.hitLineEnemies(this.px, this.py, a, beamLen, beamW * 1.45, dmg, def.effect, 140);
+          this.breakUrnsInRadius(this.px + Math.cos(a) * 140, this.py + Math.sin(a) * 140, 80);
+        }
+        this.trauma = Math.min(1, this.trauma + (inst.evolved ? 0.25 : 0.1));
+        break;
+      }
+
+      case 'judradjim_storm':
+      case 'meteor_rain': {
+        const isLightning = def.pattern === 'judradjim_storm';
+        const liveEnemies: EnemyEntity[] = [];
+        for (let k = 0; k < this.enemies.length; k++) {
+          const e = this.enemies[k];
+          if (e.state !== 'ko' && Math.hypot(e.x - this.px, e.y - this.py) < 520) {
+            liveEnemies.push(e);
+          }
+        }
+        for (let i = 0; i < count; i++) {
+          let tx: number;
+          let ty: number;
+          if (liveEnemies.length > 0 && i < liveEnemies.length) {
+            const pick = liveEnemies[Math.floor(Math.random() * liveEnemies.length)];
+            tx = pick.x + (Math.random() - 0.5) * 40;
+            ty = pick.y + (Math.random() - 0.5) * 32;
+          } else {
+            const ra = Math.random() * Math.PI * 2;
+            const rd = 75 + Math.random() * 290;
+            tx = this.px + Math.cos(ra) * rd;
+            ty = this.py + Math.sin(ra) * rd;
+          }
+          const delay = isLightning ? 0.24 + i * 0.06 : 0.42 + i * 0.08;
+          this.pendingImpacts.push({
+            x: tx,
+            y: ty,
+            radius: area,
+            damage: dmg,
+            life: delay,
+            maxLife: delay,
+            color: def.color,
+            secondaryColor: def.secondaryColor,
+            accentColor: def.accentColor,
+            effect: def.effect,
+            isLightning,
+          });
+        }
+        break;
+      }
+
+      case 'blade_storm': {
+        soundEngine.shoot(1.15);
+        for (let i = 0; i < count; i++) {
+          const sideA = baseAngle + Math.PI * 0.5 + (i % 2 === 0 ? 0 : Math.PI);
+          const off = (Math.floor(i / 2) + 1) * 18;
+          const gx = this.px + Math.cos(sideA) * off - Math.cos(baseAngle) * 24;
+          const gy = this.py - 22 + Math.sin(sideA) * off - Math.sin(baseAngle) * 24;
+          const target = this.findNearestEnemy(680);
+          const launchA = target
+            ? Math.atan2(target.y - gy, target.x - gx) + (Math.random() - 0.5) * 0.28
+            : baseAngle + (Math.random() - 0.5) * 0.45;
+          this.slashes.push({
+            x: gx,
+            y: gy,
+            angle: launchA,
+            arc: 0,
+            radius: 18,
+            life: 0.38,
+            maxLife: 0.38,
+            color: def.color,
+            trailColor: def.color,
+            accentColor: def.accentColor,
+            kind: 'portal_gate',
+          });
+          this.projectiles.push({
+            active: true,
+            fromPlayer: true,
+            x: gx,
+            y: gy,
+            vx: Math.cos(launchA) * 680,
+            vy: Math.sin(launchA) * 680,
+            radius: inst.evolved ? 13 : 10,
+            damage: dmg,
+            isCrit: Math.random() < this.pStats.critChance + 0.1,
+            life: 0.95,
+            maxLife: 0.95,
+            color: def.color,
+            trailColor: def.accentColor,
+            secondaryColor: def.secondaryColor,
+            effect: def.effect,
+            pierceLeft: inst.evolved ? 6 : 2,
+            hitIds: new Set(),
+            returning: false,
+            angle: launchA,
+            shape: 'blade',
+          });
+        }
+        break;
+      }
+
+      case 'great_cleave': {
+        soundEngine.slash(0.7);
+        for (let i = 0; i < count; i++) {
+          const a = baseAngle + (count === 1 ? 0 : (i / (count - 1) - 0.5) * 0.72);
+          this.projectiles.push({
+            active: true,
+            fromPlayer: true,
+            x: this.px + Math.cos(a) * 26,
+            y: this.py + Math.sin(a) * 26 - 10,
+            vx: Math.cos(a) * (inst.evolved ? 470 : 410),
+            vy: Math.sin(a) * (inst.evolved ? 470 : 410),
+            radius: Math.max(40, area * 0.62),
+            damage: dmg,
+            isCrit: Math.random() < this.pStats.critChance + 0.12,
+            life: inst.evolved ? 1.05 : 0.82,
+            maxLife: inst.evolved ? 1.05 : 0.82,
+            color: def.color,
+            trailColor: def.secondaryColor,
+            secondaryColor: def.accentColor,
+            effect: def.effect,
+            pierceLeft: 25,
+            hitIds: new Set(),
+            returning: false,
+            angle: a,
+            shape: 'wave',
+          });
+        }
+        break;
+      }
+
+      case 'domain_nova': {
+        soundEngine.slash(0.55);
+        this.slashes.push({
+          x: this.px,
+          y: this.py - 8,
+          angle: 0,
+          arc: Math.PI * 2,
+          radius: area,
+          life: 0.48,
+          maxLife: 0.48,
+          color: def.color,
+          trailColor: def.color,
+          secondaryColor: def.secondaryColor,
+          accentColor: def.accentColor,
+          kind: 'domain_nova',
+        });
+        this.breakUrnsInRadius(this.px, this.py, area);
+        for (const e of this.enemies) {
+          if (e.state === 'ko') continue;
+          const dx = e.x - this.px;
+          const dy = e.y - this.py;
+          const d = Math.hypot(dx, dy);
+          if (d <= area + e.radius) {
+            const isCrit = Math.random() < this.pStats.critChance + 0.12;
+            const kb = def.effect === 'vortex' ? -150 : 120;
+            this.damageEnemy(e, isCrit ? Math.round(dmg * 1.55) : dmg, isCrit, dx, dy, kb);
+            if (def.effect === 'freeze') e.freezeTimer = 2.0;
+            if (def.effect === 'burn') e.burnTimer = 2.8;
+          }
+        }
+        break;
+      }
+
+      case 'homing_swarm': {
+        soundEngine.shoot(1.3);
+        for (let i = 0; i < count; i++) {
+          const a = (i / count) * Math.PI * 2 + Math.random() * 0.35;
+          this.projectiles.push({
+            active: true,
+            fromPlayer: true,
+            x: this.px + Math.cos(a) * 18,
+            y: this.py + Math.sin(a) * 18 - 10,
+            vx: Math.cos(a) * 380,
+            vy: Math.sin(a) * 380,
+            radius: inst.evolved ? 11 : 8,
+            damage: dmg,
+            isCrit: Math.random() < this.pStats.critChance,
+            life: 1.8,
+            maxLife: 1.8,
+            color: def.color,
+            trailColor: def.accentColor,
+            secondaryColor: def.secondaryColor,
+            effect: 'homing',
+            pierceLeft: inst.evolved ? 2 : 0,
+            hitIds: new Set(),
+            returning: false,
+            angle: a,
+            shape: 'petal',
+          });
+        }
+        break;
+      }
+
+      default: {
+        soundEngine.slash(1.1);
+        for (let i = 0; i < count; i++) {
+          const a = baseAngle + (count === 1 ? 0 : (i / (count - 1) - 0.5) * 0.55);
+          this.slashes.push({
+            x: this.px,
+            y: this.py - 12,
+            angle: a,
+            arc: 0.4,
+            radius: area * 1.2,
+            life: 0.25,
+            maxLife: 0.25,
+            color: def.color,
+            trailColor: def.secondaryColor,
+            kind: 'thrust',
+            intensity: inst.evolved ? 5 : 3,
+          });
+          this.hitLineEnemies(this.px, this.py, a, area * 1.2, 26, dmg, def.effect, 130);
+        }
+        break;
+      }
+    }
+  }
+
+  private hitLineEnemies(
+    ox: number,
+    oy: number,
+    angle: number,
+    length: number,
+    halfWidth: number,
+    dmg: number,
+    effect: WeaponEffect,
+    knockback: number
+  ) {
+    const cos = Math.cos(-angle);
+    const sin = Math.sin(-angle);
+    for (const e of this.enemies) {
+      if (e.state === 'ko') continue;
+      const rx = e.x - ox;
+      const ry = e.y - oy;
+      const lx = rx * cos - ry * sin;
+      const ly = rx * sin + ry * cos;
+      if (lx >= -12 && lx <= length + e.radius && Math.abs(ly) <= halfWidth + e.radius) {
+        const isCrit = Math.random() < this.pStats.critChance + 0.08;
+        this.damageEnemy(e, isCrit ? Math.round(dmg * 1.55) : dmg, isCrit, rx, ry, knockback);
+        if (effect === 'burn') e.burnTimer = 2.6;
+        if (effect === 'freeze') e.freezeTimer = 2.0;
+        if (effect === 'lifesteal') this.pHp = Math.min(this.pStats.maxHp, this.pHp + Math.max(1, Math.round(dmg * 0.04)));
+        if (effect === 'lightning' && Math.random() < 0.35) this.triggerChainLightning(e, Math.round(dmg * 0.5), '#fde047');
+      }
+    }
+  }
+
+  private updatePendingImpacts(dt: number) {
+    for (let i = this.pendingImpacts.length - 1; i >= 0; i--) {
+      const imp = this.pendingImpacts[i];
+      imp.life -= dt;
+      if (imp.life <= 0) {
+        this.slashes.push({
+          x: imp.x,
+          y: imp.y,
+          angle: 0,
+          arc: Math.PI * 2,
+          radius: imp.radius,
+          life: imp.isLightning ? 0.32 : 0.42,
+          maxLife: imp.isLightning ? 0.32 : 0.42,
+          color: imp.color,
+          trailColor: imp.color,
+          secondaryColor: imp.secondaryColor,
+          accentColor: imp.accentColor,
+          kind: 'judradjim_pillar',
+        });
+        this.spawnBurst(imp.x, imp.y, imp.accentColor, 18, imp.isLightning ? 'spark' : 'ember');
+        this.trauma = Math.min(1, this.trauma + 0.14);
+        this.breakUrnsInRadius(imp.x, imp.y, imp.radius);
+        for (const e of this.enemies) {
+          if (e.state === 'ko') continue;
+          const d = Math.hypot(e.x - imp.x, e.y - imp.y);
+          if (d <= imp.radius + e.radius) {
+            const isCrit = Math.random() < this.pStats.critChance + 0.1;
+            this.damageEnemy(e, isCrit ? Math.round(imp.damage * 1.6) : imp.damage, isCrit, e.x - imp.x, e.y - imp.y, 120);
+            if (imp.effect === 'burn') e.burnTimer = 2.8;
+            if (imp.effect === 'freeze') e.freezeTimer = 2.2;
+          }
+        }
+        this.pendingImpacts.splice(i, 1);
+      }
+    }
   }
 
   private performAttack(angle: number) {
@@ -1306,8 +2318,7 @@ export class YokaiGameEngine {
     // Dramatic Donghua camera punch, anime speed-lines & Ufotable impact frames on brutal strikes!
     if (rank >= 4 && isFinisher) {
       this.speedLinesTimer = Math.max(this.speedLinesTimer, rank === 5 ? 0.28 : 0.16);
-      this.trauma = Math.min(1, this.trauma + (rank === 5 ? 0.45 : 0.25));
-      this.hitstop = Math.max(this.hitstop, rank === 5 ? 0.036 : 0.02);
+      this.trauma = Math.min(1, this.trauma + (rank === 5 ? 0.42 : 0.24));
       if (profile.hasImpactFrame) {
         this.impactFrameMax = rank === 5 ? 0.07 : 0.048;
         this.impactFrameTimer = this.impactFrameMax;
@@ -1323,9 +2334,97 @@ export class YokaiGameEngine {
       this.trauma = Math.min(1, this.trauma + 0.14);
     }
 
+    // Distinct pattern animations for anime-inspired primary weapons!
+    if (weapon.attackPattern === 'kagune_lash' || weapon.attackPattern === 'zoltraak_beam' || weapon.attackPattern === 'great_cleave') {
+      const { damage, isCrit } = calculateAttackDamage(weapon, wLevel, this.pStats, Math.random(), 0.94 + Math.random() * 0.16);
+      const areaReach = weapon.range * this.pStats.areaMult;
+      if (weapon.attackPattern === 'kagune_lash') {
+        soundEngine.slash(0.8);
+        const whips = Math.min(6, Math.max(2, totalCount));
+        for (let i = 0; i < whips; i++) {
+          const a = angle + (i / (whips - 1) - 0.5) * 0.95;
+          this.slashes.push({
+            x: this.px,
+            y: this.py - 14,
+            angle: a,
+            arc: 0.4,
+            radius: areaReach * 1.15,
+            life: 0.28,
+            maxLife: 0.28,
+            color: weapon.color,
+            trailColor: weapon.trailColor,
+            secondaryColor: '#ffffff',
+            accentColor: '#fde047',
+            kind: 'kagune_lash',
+          });
+          this.hitLineEnemies(this.px, this.py, a, areaReach * 1.15, 28, damage, weapon.effect, weapon.knockback);
+          this.breakUrnsInRadius(this.px + Math.cos(a) * areaReach * 0.6, this.py + Math.sin(a) * areaReach * 0.6, 52);
+        }
+        return;
+      }
+      if (weapon.attackPattern === 'zoltraak_beam') {
+        soundEngine.shoot(0.68);
+        const beams = Math.min(5, Math.max(1, Math.ceil(totalCount * 0.6)));
+        for (let i = 0; i < beams; i++) {
+          const a = angle + (beams === 1 ? 0 : (i / (beams - 1) - 0.5) * 0.42);
+          this.slashes.push({
+            x: this.px,
+            y: this.py - 14,
+            angle: a,
+            arc: 0,
+            radius: Math.max(360, areaReach * 1.6),
+            width: (14 + rank * 3) * this.pStats.areaMult,
+            life: 0.34,
+            maxLife: 0.34,
+            color: weapon.color,
+            trailColor: weapon.trailColor,
+            secondaryColor: profile.secondaryColor,
+            accentColor: '#fde047',
+            kind: 'zoltraak_beam',
+          });
+          this.hitLineEnemies(this.px, this.py, a, Math.max(360, areaReach * 1.6), 24 * this.pStats.areaMult, damage, weapon.effect, weapon.knockback);
+          this.breakUrnsInRadius(this.px + Math.cos(a) * 160, this.py + Math.sin(a) * 160, 75);
+        }
+        return;
+      }
+      if (weapon.attackPattern === 'great_cleave') {
+        soundEngine.slash(0.74);
+        const waves = Math.min(5, Math.max(1, Math.ceil(totalCount * 0.6)));
+        for (let i = 0; i < waves; i++) {
+          const a = angle + (waves === 1 ? 0 : (i / (waves - 1) - 0.5) * 0.55);
+          this.projectiles.push({
+            active: true,
+            fromPlayer: true,
+            x: this.px + Math.cos(a) * 20,
+            y: this.py + Math.sin(a) * 20 - 10,
+            vx: Math.cos(a) * 430,
+            vy: Math.sin(a) * 430,
+            radius: Math.max(34, 48 * this.pStats.areaMult),
+            damage,
+            isCrit,
+            life: 0.85,
+            maxLife: 0.85,
+            color: weapon.color,
+            trailColor: weapon.trailColor,
+            secondaryColor: profile.secondaryColor,
+            weapon,
+            effect: weapon.effect,
+            pierceLeft: 20,
+            hitIds: new Set(),
+            returning: false,
+            angle: a,
+            shape: 'wave',
+          });
+        }
+        this.breakUrnsInRadius(this.px + Math.cos(angle) * 70, this.py + Math.sin(angle) * 70, 72);
+        return;
+      }
+    }
+
     if (weapon.family === 'katana' || weapon.family === 'yari' || weapon.family === 'bell') {
       soundEngine.slash(pitchVar);
-      const reach = weapon.range * (isFinisher ? 1.18 + rank * 0.04 : 1.0 + rank * 0.02);
+      const reach = weapon.range * this.pStats.areaMult * (isFinisher ? 1.18 + rank * 0.04 : 1.0 + rank * 0.02);
+      this.breakUrnsInRadius(this.px + Math.cos(angle) * reach * 0.45, this.py + Math.sin(angle) * reach * 0.45, reach * 0.55);
       const arc =
         weapon.family === 'bell'
           ? Math.PI * 2
@@ -1625,11 +2724,10 @@ export class YokaiGameEngine {
     );
 
     if (isCrit) {
-      this.hitstop = Math.max(this.hitstop, e.isBoss ? 0.032 : 0.025);
-      this.trauma = Math.min(1, this.trauma + 0.16);
-      this.spawnBurst(e.x, e.y, '#fde047', 10, 'spark');
+      this.trauma = Math.min(1, this.trauma + 0.12);
+      this.spawnBurst(e.x, e.y, '#fde047', 6, 'spark');
     } else {
-      this.spawnBurst(e.x, e.y, weapon?.trailColor ?? '#f8fafc', 5, 'spark');
+      this.spawnBurst(e.x, e.y, weapon?.trailColor ?? '#f8fafc', 3, 'spark');
     }
 
     // Apply special weapon effects
@@ -1735,31 +2833,52 @@ export class YokaiGameEngine {
       this.screenFlash = 0.65;
       this.screenFlashColor = '#fde047';
       this.bossesDefeatedThisRun += 1;
-      const bonusScore = e.bossDef.tier * 500;
+      this.stageBossesDefeated += 1;
+      const bonusScore = e.bossDef.tier * 500 * (1 + (this.stageDef.loopLevel ?? 0));
       this.score += bonusScore;
       this.kills += 1;
+      this.stageKills += 1;
 
-      const coinGain = Math.round(e.bossDef.coins * this.pStats.coinMult);
+      const coinGain = Math.round(e.bossDef.coins * this.pStats.coinMult * this.stageDef.coinMult);
       this.runCoins += coinGain;
       this.save.coins += coinGain;
       this.save.defeatedBosses[e.bossDef.id] = (this.save.defeatedBosses[e.bossDef.id] ?? 0) + 1;
       this.save.bestScore = Math.max(this.save.bestScore, this.score);
       this.save.bestTier = Math.max(this.save.bestTier, this.difficultyTier);
       this.save.bestKills = Math.max(this.save.bestKills, this.kills);
+      this.rerollsLeft += 1;
+
+      // Advance endlessly to the NEXT harder Stage after defeating this stage's final guardian!
+      const isStageFinal = e.bossDef.index === this.stageDef.bossIndexEnd;
+      if (isStageFinal && !this.stageBossDefeated) {
+        this.stageBossDefeated = true;
+        this.save.clearedStages[this.stageDef.id] = (this.save.clearedStages[this.stageDef.id] ?? 0) + 1;
+      }
+
+      this.saveDirty = false;
       persistSave(this.save);
       this.onSaveUpdate({ ...this.save });
 
-      this.gainXp(e.bossDef.xp);
-      this.spawnBurst(e.x, e.y, e.bossDef.accentColor, 55, 'spark');
-      this.spawnBurst(e.x, e.y, '#fb7185', 38, 'petal');
-      this.pickups.push({ x: e.x, y: e.y, vx: 0, vy: -30, kind: 'heal', value: 45, life: 30 });
-      this.showBanner(`${e.bossDef.name} DIKALAHKAN!`, `+${coinGain} Magatama`, 2.8);
+      this.gainXp(Math.round(e.bossDef.xp * (1 + (this.stageDef.loopLevel ?? 0) * 0.45)));
+      this.spawnBurst(e.x, e.y, e.bossDef.accentColor, 42, 'spark');
+      this.spawnBurst(e.x, e.y, '#fb7185', 26, 'petal');
+      this.pushPickup({ x: e.x, y: e.y, vx: 0, vy: -30, kind: 'chest', value: 1, life: 60 });
+      this.pushPickup({ x: e.x + 28, y: e.y, vx: 20, vy: -20, kind: 'magnet', value: 1, life: 60 });
+      this.showBanner(
+        isStageFinal ? `STAGE ${this.stageDef.id} TAKLUK!` : `${e.bossDef.name} DIKALAHKAN!`,
+        isStageFinal
+          ? `Melaju ke Stage ${this.stageDef.id + 1} · Musuh lebih kuat!`
+          : `+${coinGain} Magatama · Peti Pusaka & +1 Reroll!`,
+        3.2
+      );
 
-      // Check ultimate victory (all 20 colossal bosses slain!)
-      if (Object.keys(this.save.defeatedBosses).length >= BOSSES.length && e.bossDef.index === 20) {
-        setTimeout(() => {
-          if (this.phase === 'playing') this.finishRun('victory');
-        }, 900);
+      if (isStageFinal) {
+        const clearBonus = 250 * this.stageDef.id;
+        this.save.coins += clearBonus;
+        this.runCoins += clearBonus;
+        persistSave(this.save);
+        this.onSaveUpdate({ ...this.save });
+        this.stageTransitionTimer = 1.25;
       }
       this.emitHud();
       return;
@@ -1768,52 +2887,83 @@ export class YokaiGameEngine {
     if (e.ghostDef) {
       soundEngine.kill();
       this.kills += 1;
-      this.score += (12 + e.ghostDef.tier * 8) * Math.min(5, 1 + Math.floor(this.combo / 12));
-      this.hitstop = Math.max(this.hitstop, 0.015);
-      this.spawnBurst(e.x, e.y, e.ghostDef.primaryColor, 14, 'spark');
-      this.spawnBurst(e.x, e.y, e.ghostDef.accentColor, 6, 'petal');
+      this.stageKills += 1;
+      const eliteBonus = e.isElite ? 6 : 1;
+      this.score += (12 + e.ghostDef.tier * 8) * eliteBonus * Math.min(5, 1 + Math.floor(this.combo / 12));
+      if (e.isElite && this.eliteHitstopCd <= 0) {
+        this.hitstop = Math.max(this.hitstop, 0.024);
+        this.eliteHitstopCd = 0.85;
+      }
+      this.spawnBurst(e.x, e.y, e.isElite ? '#fde047' : e.ghostDef.primaryColor, e.isElite ? 18 : 7, 'spark');
+      if (e.isElite) this.spawnBurst(e.x, e.y, '#f43f5e', 12, 'petal');
 
       const prevCount = this.save.discoveredGhosts[e.ghostDef.id] ?? 0;
       this.save.discoveredGhosts[e.ghostDef.id] = prevCount + 1;
+      this.saveDirty = true;
 
-      // Drops: XP orb + Magatama coin + rare heal orb
-      this.pickups.push({
+      // Drops: XP orb + Magatama coin + rare heal/magnet/bomb + Elite Treasure Chest!
+      this.pushPickup({
         x: e.x + (Math.random() - 0.5) * 14,
         y: e.y + (Math.random() - 0.5) * 14,
-        vx: (Math.random() - 0.5) * 70,
-        vy: (Math.random() - 0.5) * 70,
+        vx: (Math.random() - 0.5) * 65,
+        vy: (Math.random() - 0.5) * 65,
         kind: 'xp',
-        value: e.ghostDef.xp,
-        life: 24,
+        value: Math.round(e.ghostDef.xp * (e.isElite ? 5 : 1)),
+        life: 32,
       });
-      if (Math.random() < 0.72) {
-        this.pickups.push({
-          x: e.x + (Math.random() - 0.5) * 14,
-          y: e.y + (Math.random() - 0.5) * 14,
-          vx: (Math.random() - 0.5) * 80,
-          vy: (Math.random() - 0.5) * 80,
-          kind: 'coin',
-          value: Math.round(e.ghostDef.coins * this.pStats.coinMult),
-          life: 24,
-        });
-      }
-      if (Math.random() < 0.065) {
-        this.pickups.push({ x: e.x, y: e.y, vx: 0, vy: -30, kind: 'heal', value: 22, life: 24 });
+      if (e.isElite) {
+        this.pushPickup({ x: e.x, y: e.y - 8, vx: 0, vy: -35, kind: 'chest', value: 1, life: 60 });
+        if (Math.random() < 0.5) {
+          this.pushPickup({ x: e.x + 20, y: e.y, vx: 20, vy: -20, kind: 'magnet', value: 1, life: 50 });
+        }
+        this.addFloatingText(e.x, e.y - 26, 'PETI PUSAKA!', '#fde047', 1.35, true);
+      } else {
+        if (Math.random() < 0.65) {
+          this.pushPickup({
+            x: e.x + (Math.random() - 0.5) * 14,
+            y: e.y + (Math.random() - 0.5) * 14,
+            vx: (Math.random() - 0.5) * 70,
+            vy: (Math.random() - 0.5) * 70,
+            kind: 'coin',
+            value: Math.round(e.ghostDef.coins * this.pStats.coinMult * this.stageDef.coinMult),
+            life: 28,
+          });
+        }
+        const dropRoll = Math.random();
+        if (dropRoll < 0.045) {
+          this.pushPickup({ x: e.x, y: e.y, vx: 0, vy: -30, kind: 'heal', value: 24, life: 28 });
+        } else if (dropRoll < 0.056) {
+          this.pushPickup({ x: e.x, y: e.y, vx: 0, vy: -30, kind: 'magnet', value: 1, life: 40 });
+        } else if (dropRoll < 0.062) {
+          this.pushPickup({ x: e.x, y: e.y, vx: 0, vy: -30, kind: 'bomb', value: 1, life: 40 });
+        }
       }
     }
   }
 
+  private pushPickup(drop: PickupEntity) {
+    if ((drop.kind === 'xp' || drop.kind === 'coin') && this.pickups.length >= MAX_PICKUPS) {
+      for (let i = 0; i < this.pickups.length; i++) {
+        const existing = this.pickups[i];
+        if (existing.kind === drop.kind) {
+          existing.value += drop.value;
+          existing.life = Math.max(existing.life, drop.life);
+          return;
+        }
+      }
+    }
+    this.pickups.push(drop);
+  }
+
   private gainXp(amount: number) {
-    this.pXp += amount;
+    this.pXp += amount * this.pStats.xpMult * this.stageDef.xpMult;
     const req = getXpToNextLevel(this.pLevel);
     if (this.pXp >= req) {
       this.pXp -= req;
       this.pLevel += 1;
       soundEngine.levelUp();
       this.spawnBurst(this.px, this.py, '#fde047', 28, 'spark');
-      // Pick 3 random distinct upgrade scrolls
-      const shuffled = [...LEVEL_UPGRADES].sort(() => Math.random() - 0.5);
-      this.levelUpChoices = shuffled.slice(0, 3);
+      this.draftChoices = rollDraftChoices(this.activeSkills, this.maxActiveSkills, this.pStats.luckPct);
       this.phase = 'levelup';
       this.keys.clear();
       this.mouseDown = false;
@@ -1823,17 +2973,36 @@ export class YokaiGameEngine {
   }
 
   private updateSpawning(dt: number) {
-    const aliveNormal = this.enemies.filter((e) => !e.isBoss && e.state !== 'ko').length;
-    const maxNormal = Math.min(34, 10 + this.difficultyTier * 2);
+    // Pump staggered queued spawns (max 2 per frame) so wave bursts never hitch!
+    let pumped = 0;
+    while (this.pendingGhostSpawns.length > 0 && pumped < 2) {
+      const q = this.pendingGhostSpawns.shift()!;
+      this.spawnGhostAt(q.x, q.y, q.tierOverride, q.isElite ?? false);
+      pumped++;
+    }
+
+    let aliveNormal = 0;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (!e.isBoss && e.state !== 'ko') aliveNormal++;
+    }
+    const maxNormal = Math.min(108, Math.round((22 + this.stageWaveCount * 8 + this.difficultyTier * 2.2) * Math.min(2.4, this.stageDef.spawnRateMult)));
     this.spawnTimer -= dt;
-    if (this.spawnTimer <= 0 && aliveNormal < maxNormal) {
-      const rate = Math.max(0.55, 1.9 - this.difficultyTier * 0.08);
+    if (this.spawnTimer <= 0 && aliveNormal + this.pendingGhostSpawns.length < maxNormal) {
+      const rate = Math.max(0.24, (1.15 - this.stageWaveCount * 0.06 - this.difficultyTier * 0.024) / this.stageDef.spawnRateMult);
       this.spawnTimer = rate;
-      const count = 1 + (this.difficultyTier >= 4 ? 1 : 0) + (this.difficultyTier >= 10 ? 1 : 0);
+      const count = Math.min(12, 2 + Math.floor(this.stageWaveCount * 0.65) + Math.floor(this.difficultyTier * 0.22));
+      const eliteChance = Math.min(0.22, (this.stageWaveCount >= 2 ? 0.035 : 0.01) + (this.stageDef.loopLevel ?? 0) * 0.035);
       for (let i = 0; i < count; i++) {
         const a = Math.random() * Math.PI * 2;
-        const dist = Math.max(this.viewW, this.viewH) * 0.48 + 90 + Math.random() * 140;
-        this.spawnGhostAt(this.px + Math.cos(a) * dist, this.py + Math.sin(a) * dist);
+        const dist = Math.max(this.viewW, this.viewH) * 0.5 + 75 + Math.random() * 140;
+        const sx = this.px + Math.cos(a) * dist;
+        const sy = this.py + Math.sin(a) * dist;
+        if (i < 2) {
+          this.spawnGhostAt(sx, sy, undefined, Math.random() < eliteChance);
+        } else {
+          this.pendingGhostSpawns.push({ x: sx, y: sy, isElite: Math.random() < eliteChance });
+        }
       }
     }
   }
@@ -1891,11 +3060,30 @@ export class YokaiGameEngine {
         });
       }
 
-      // Velocity damping & movement
+      // Velocity damping & movement + soft enemy horde separation
       e.x += e.vx * dt;
       e.y += e.vy * dt;
       e.vx *= Math.pow(0.06, dt);
       e.vy *= Math.pow(0.06, dt);
+      if (!e.isBoss) {
+        for (let j = i - 1; j >= Math.max(0, i - 10); j--) {
+          const o = this.enemies[j];
+          if (o.isBoss || o.state === 'ko') continue;
+          const sx = e.x - o.x;
+          const sy = e.y - o.y;
+          const minS = (e.radius + o.radius) * 0.78;
+          if (Math.abs(sx) < minS && Math.abs(sy) < minS) {
+            const sd = Math.hypot(sx, sy) || 1;
+            if (sd < minS) {
+              const push = (minS - sd) * 0.28;
+              e.x += (sx / sd) * push;
+              e.y += (sy / sd) * push;
+              o.x -= (sx / sd) * push;
+              o.y -= (sy / sd) * push;
+            }
+          }
+        }
+      }
       e.x = Math.max(60, Math.min(WORLD_WIDTH - 60, e.x));
       e.y = Math.max(60, Math.min(WORLD_HEIGHT - 60, e.y));
 
@@ -2265,7 +3453,8 @@ export class YokaiGameEngine {
       const p = this.projectiles[i];
       p.life -= dt;
       if (p.life <= 0) {
-        if (p.weapon?.effect === 'boomerang' && !p.returning) {
+        const pEff = p.effect ?? p.weapon?.effect;
+        if (pEff === 'boomerang' && !p.returning) {
           p.returning = true;
           p.life = 0.9;
           p.hitIds.clear();
@@ -2275,6 +3464,7 @@ export class YokaiGameEngine {
         }
       }
 
+      const pEffActive = p.effect ?? p.weapon?.effect;
       if (p.fromPlayer && p.returning) {
         const dx = this.px - p.x;
         const dy = this.py - p.y;
@@ -2285,9 +3475,9 @@ export class YokaiGameEngine {
         }
         p.vx = (dx / d) * 560;
         p.vy = (dy / d) * 560;
-      } else if (p.fromPlayer && p.weapon?.effect === 'homing') {
+      } else if (p.fromPlayer && pEffActive === 'homing') {
         let nearest: EnemyEntity | null = null;
-        let bestD = 320;
+        let bestD = 380;
         for (const e of this.enemies) {
           if (e.state === 'ko' || p.hitIds.has(e.id)) continue;
           const d = Math.hypot(e.x - p.x, e.y - p.y);
@@ -2303,7 +3493,7 @@ export class YokaiGameEngine {
           let diff = desiredA - curA;
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
-          const nextA = curA + diff * Math.min(1, dt * 8);
+          const nextA = curA + diff * Math.min(1, dt * 8.5);
           p.vx = Math.cos(nextA) * spd;
           p.vy = Math.sin(nextA) * spd;
         }
@@ -2318,6 +3508,9 @@ export class YokaiGameEngine {
       }
 
       if (p.fromPlayer) {
+        if (p.shape === 'wave' || p.shape === 'blade') {
+          this.breakUrnsInRadius(p.x, p.y, p.radius);
+        }
         let destroyed = false;
         for (const e of this.enemies) {
           if (e.state === 'ko' || p.hitIds.has(e.id)) continue;
@@ -2325,7 +3518,7 @@ export class YokaiGameEngine {
             p.hitIds.add(e.id);
             this.damageEnemy(e, p.damage, p.isCrit, p.vx, p.vy, p.weapon?.knockback ?? 90, p.weapon);
 
-            if (p.weapon?.effect === 'split' && !p.returning) {
+            if (pEffActive === 'split' && !p.returning) {
               for (const side of [-0.5, 0.5]) {
                 const a = p.angle + side;
                 this.projectiles.push({
@@ -2402,16 +3595,37 @@ export class YokaiGameEngine {
       p.vx *= Math.pow(0.08, dt);
       p.vy *= Math.pow(0.08, dt);
 
-      if (d < 22) {
+      if (d < 26) {
         soundEngine.pickup();
         if (p.kind === 'xp') {
           this.gainXp(p.value);
         } else if (p.kind === 'coin') {
           this.runCoins += p.value;
           this.save.coins += p.value;
-        } else {
+          this.saveDirty = true;
+        } else if (p.kind === 'heal') {
           this.pHp = Math.min(this.pStats.maxHp, this.pHp + p.value);
           this.addFloatingText(this.px, this.py - 20, `+${p.value} HP`, '#6ee7b7', 1.0, false);
+        } else if (p.kind === 'magnet') {
+          // Pull every single XP & coin orb on the map straight into the hunter!
+          for (const other of this.pickups) {
+            if (other.kind === 'xp' || other.kind === 'coin') {
+              const odx = this.px - other.x;
+              const ody = this.py - other.y;
+              const od = Math.max(1, Math.hypot(odx, ody));
+              other.vx = (odx / od) * 900;
+              other.vy = (ody / od) * 900;
+              other.x = this.px + (Math.random() - 0.5) * 80;
+              other.y = this.py + (Math.random() - 0.5) * 80;
+            }
+          }
+          this.addFloatingText(this.px, this.py - 28, 'MAGNET ROH!', '#38bdf8', 1.25, true);
+        } else if (p.kind === 'bomb') {
+          this.triggerBombNova();
+        } else if (p.kind === 'chest') {
+          this.pickups.splice(i, 1);
+          this.openChest();
+          return;
         }
         this.pickups.splice(i, 1);
       }
@@ -2423,12 +3637,18 @@ export class YokaiGameEngine {
       this.slashes[i].life -= dt;
       if (this.slashes[i].life <= 0) this.slashes.splice(i, 1);
     }
+    if (this.slashes.length > MAX_SLASHES) {
+      this.slashes.splice(0, this.slashes.length - MAX_SLASHES);
+    }
   }
 
   private updateLightnings(dt: number) {
     for (let i = this.lightnings.length - 1; i >= 0; i--) {
       this.lightnings[i].life -= dt;
       if (this.lightnings[i].life <= 0) this.lightnings.splice(i, 1);
+    }
+    if (this.lightnings.length > MAX_LIGHTNINGS) {
+      this.lightnings.splice(0, this.lightnings.length - MAX_LIGHTNINGS);
     }
   }
 
@@ -2447,25 +3667,54 @@ export class YokaiGameEngine {
       t.vy *= Math.pow(0.2, dt);
       if (t.life <= 0) this.texts.splice(i, 1);
     }
+    if (this.texts.length > MAX_FLOATING_TEXTS) {
+      this.texts.splice(0, this.texts.length - MAX_FLOATING_TEXTS);
+    }
   }
 
   private updateAmbientParticles(dt: number) {
+    const weather = this.stageDef.weather;
     this.ambientTimer -= dt;
+    this.weatherTimer -= dt;
+
+    // Periodic lightning crackle during rain_storm!
+    if (weather === 'rain_storm' && this.weatherTimer <= 0) {
+      this.weatherTimer = 5.5 + Math.random() * 6.5;
+      if (this.phase === 'playing' || this.phase === 'title') {
+        this.lightningFlash = 0.65;
+      }
+    }
+
+    const rate = weather === 'rain_storm' ? 0.015 : weather === 'blizzard' ? 0.028 : 0.065;
     if (this.ambientTimer <= 0) {
-      this.ambientTimer = 0.09;
+      this.ambientTimer = rate;
       const biome = this.world.getBiomeAt(this.camX, this.camY);
-      const sx = this.camX + (Math.random() - 0.5) * (this.viewW + 120);
-      const sy = this.camY - this.viewH / 2 - 16;
-      if (biome === 'shrine') {
-        this.spawnParticle(sx, sy, -18 + Math.random() * 14, 34 + Math.random() * 20, 4, Math.random() < 0.5 ? '#fda4af' : '#fecdd3', 4.5, 'petal');
-      } else if (biome === 'volcanic') {
-        this.spawnParticle(sx, this.camY + this.viewH / 2 + 12, (Math.random() - 0.5) * 30, -52 - Math.random() * 35, 3, Math.random() < 0.5 ? '#fb923c' : '#fde047', 3.2, 'ember');
-      } else if (biome === 'snow') {
-        this.spawnParticle(sx, sy, -14 + Math.random() * 28, 45 + Math.random() * 25, 3, '#e0f2fe', 4.5, 'snow');
-      } else if (biome === 'marsh') {
-        this.spawnParticle(sx, this.camY + (Math.random() - 0.5) * this.viewH, (Math.random() - 0.5) * 18, -14, 3, '#5eead4', 3.4, 'spark');
+      const sx = this.camX + (Math.random() - 0.5) * (this.viewW + 220);
+      const sy = this.camY - this.viewH / 2 - 20;
+
+      if (weather === 'rain_storm') {
+        this.spawnParticle(sx, sy, -155, 560 + Math.random() * 140, 2, 'rgba(186, 230, 253, 0.7)', 1.25, 'rain');
+      } else if (weather === 'blizzard') {
+        this.spawnParticle(sx, sy, -95 + Math.random() * 35, 110 + Math.random() * 55, 3.5, '#e0f2fe', 4.0, 'snow');
+      } else if (weather === 'ash_embers') {
+        this.spawnParticle(sx, this.camY + this.viewH / 2 + 12, (Math.random() - 0.5) * 45, -75 - Math.random() * 45, 3.5, Math.random() < 0.5 ? '#fb923c' : '#fde047', 3.4, 'ember');
+        if (Math.random() < 0.45) {
+          this.spawnParticle(sx, sy, -22, 48, 2.5, 'rgba(148, 163, 184, 0.45)', 4.5, 'snow');
+        }
+      } else if (weather === 'eclipse_void') {
+        this.spawnParticle(sx, this.camY + (Math.random() - 0.5) * this.viewH, (Math.random() - 0.5) * 32, -24, 3.5, Math.random() < 0.5 ? '#c084fc' : '#f43f5e', 3.2, 'spark');
+      } else if (weather === 'mist_fireflies') {
+        this.spawnParticle(sx, this.camY + (Math.random() - 0.5) * this.viewH, (Math.random() - 0.5) * 24, -18, 3.2, Math.random() < 0.5 ? '#5eead4' : '#fde047', 3.8, 'spark');
       } else {
-        this.spawnParticle(sx, sy, -22, 28 + Math.random() * 18, 3.5, Math.random() < 0.65 ? '#86efac' : '#fef08a', 4.2, 'petal');
+        const col =
+          biome === 'autumn'
+            ? Math.random() < 0.5 ? '#f97316' : '#dc2626'
+            : biome === 'shrine'
+            ? Math.random() < 0.5 ? '#fda4af' : '#fecdd3'
+            : biome === 'snow'
+            ? '#e0f2fe'
+            : '#86efac';
+        this.spawnParticle(sx, sy, -26 + Math.random() * 14, 34 + Math.random() * 20, 4, col, 4.6, 'petal');
       }
     }
   }
@@ -2537,9 +3786,38 @@ export class YokaiGameEngine {
     const nextBossDef = getBossByIndex(nextBossIdx);
     const nearShrine = this.world.shrines.some((s) => Math.hypot(this.px - s.x, this.py - s.y) < 75);
     const nearAltar = this.world.bossAltars.find((a) => Math.hypot(this.px - a.x, this.py - a.y) < 95);
+    let aliveEnemies = 0;
+    for (let i = 0; i < this.enemies.length; i++) {
+      if (this.enemies[i].state !== 'ko') aliveEnemies++;
+    }
+
+    const synergy = computeBuildSynergy(this.activeSkills);
+    const hudSkills: HudSkillState[] = this.activeSkills.map((inst) => {
+      const def = getSkillById(inst.skillId);
+      const cd = getSkillCooldown(def, inst.level, inst.evolved, this.pStats.attackSpeedMult, inst.bonusCdPct ?? 0, synergy.cdMult);
+      return {
+        skillId: def.id,
+        name: inst.evolved ? def.evolvedName : def.name,
+        level: inst.level,
+        maxLevel: def.maxLevel,
+        evolved: inst.evolved,
+        color: def.color,
+        accentColor: def.accentColor,
+        cooldownRatio: def.pattern === 'orbital_saws' ? 1 : Math.max(0, Math.min(1, 1 - inst.timer / Math.max(0.1, cd))),
+        bonusSummary: formatSkillBonusSummary(inst),
+      };
+    });
 
     this.onHudUpdate({
       phase: this.phase,
+      characterId: this.selectedCharacter,
+      stageId: this.stageDef.id,
+      stageName: this.stageDef.name,
+      stageLoop: this.stageDef.loopLevel ?? 0,
+      buildLabel: synergy.label,
+      buildColor: synergy.color,
+      buildBonusText: synergy.bonusText,
+      weather: this.stageDef.weather,
       hp: Math.round(this.pHp),
       ghostHp: Math.round(this.pGhostHp),
       maxHp: Math.round(this.pStats.maxHp),
@@ -2553,15 +3831,20 @@ export class YokaiGameEngine {
       score: Math.round(this.score),
       bestScore: Math.max(this.save.bestScore, Math.round(this.score)),
       kills: this.kills,
+      enemyCount: aliveEnemies,
       combo: this.combo,
       comboTimer: this.comboTimer,
       difficultyTier: this.difficultyTier,
+      waveNumber: this.waveNumber,
       biome: this.world.getBiomeAt(this.px, this.py),
       elapsed: this.elapsed,
       activeSlot: this.activeSlot,
       equippedSlots: [...this.save.equippedSlots],
+      activeSkills: hudSkills,
+      autoAttack: this.autoAttack,
       dashReadyRatio: Math.max(0, Math.min(1, 1 - this.dashCd / Math.max(0.1, this.pStats.dashCooldown))),
       ultReady: this.pSpirit >= 100,
+      rerollsLeft: this.rerollsLeft,
       boss: activeBoss && activeBoss.bossDef
         ? {
             id: activeBoss.bossDef.id,
@@ -2578,7 +3861,8 @@ export class YokaiGameEngine {
         : null,
       bossesDefeatedCount: Object.keys(this.save.defeatedBosses).length,
       discoveredGhostCount: Object.keys(this.save.discoveredGhosts).length,
-      levelUpChoices: this.levelUpChoices,
+      draftChoices: this.draftChoices,
+      chestRewards: this.chestRewards,
       outcome: this.outcome,
       nextBossIndex: nextBossIdx,
       nextBossKillsLeft: Math.max(0, nextBossDef.killRequirement - this.kills),
@@ -2594,6 +3878,7 @@ export class YokaiGameEngine {
   private render() {
     const ctx = this.ctx;
     ctx.imageSmoothingEnabled = false;
+    this.renderNow = performance.now();
 
     const shakeAmt = this.trauma * this.trauma * 15;
     const shakeX = (Math.random() - 0.5) * 2 * shakeAmt;
@@ -2639,7 +3924,7 @@ export class YokaiGameEngine {
       ctx.globalAlpha = 1;
     }
 
-    // Ufotable / One-Piece Style High-Contrast Anime IMPACT FRAME on Mythic/Legendary finishers & Ultimate!
+    // High-Contrast Anime IMPACT FRAME on Mythic/Legendary finishers & Ultimate!
     if (this.impactFrameTimer > 0 && this.impactFrameMax > 0) {
       const progress = this.impactFrameTimer / this.impactFrameMax;
       const sx = this.impactFrameX - left;
@@ -2647,21 +3932,16 @@ export class YokaiGameEngine {
       renderImpactFrame(ctx, this.viewW, this.viewH, sx, sy, this.impactFrameAccent, progress);
     }
 
-    // Low-HP crimson peripheral danger pulse
+    // Low-HP crimson peripheral danger pulse (zero per-frame radial gradient!)
     if (this.phase === 'playing' && this.pHp / this.pStats.maxHp < 0.3) {
-      const pulse = 0.22 + Math.sin(performance.now() * 0.008) * 0.08;
-      const g = ctx.createRadialGradient(
-        this.viewW / 2,
-        this.viewH / 2,
-        Math.min(this.viewW, this.viewH) * 0.25,
-        this.viewW / 2,
-        this.viewH / 2,
-        Math.max(this.viewW, this.viewH) * 0.65
-      );
-      g.addColorStop(0, 'rgba(225, 29, 72, 0)');
-      g.addColorStop(1, `rgba(225, 29, 72, ${pulse})`);
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, this.viewW, this.viewH);
+      const pulse = 0.2 + Math.sin(this.renderNow * 0.008) * 0.08;
+      ctx.globalAlpha = pulse;
+      ctx.fillStyle = '#be123c';
+      ctx.fillRect(0, 0, this.viewW, 28);
+      ctx.fillRect(0, this.viewH - 28, this.viewW, 28);
+      ctx.fillRect(0, 28, 28, this.viewH - 56);
+      ctx.fillRect(this.viewW - 28, 28, 28, this.viewH - 56);
+      ctx.globalAlpha = 1;
     }
 
     // Live minimap canvas draw throttled at ~10 Hz
@@ -2705,23 +3985,34 @@ export class YokaiGameEngine {
           ctx.fillRect(x, y, ts, ts);
           // Organic dithered ground patches (no harsh chessboard!)
           if (h > 22) {
-            ctx.fillStyle = 'rgba(255,255,255,0.028)';
-            ctx.fillRect(x + ((h * 5) % 24), y + ((h * 7) % 24), 28, 22);
+            ctx.fillStyle = BIOME_LABELS[biome].floorAlt;
+            ctx.fillRect(x + ((h * 5) % 24), y + ((h * 7) % 24), 30, 22);
           } else if (h < 7) {
-            ctx.fillStyle = 'rgba(0,0,0,0.1)';
+            ctx.fillStyle = 'rgba(0,0,0,0.12)';
             ctx.fillRect(x + ((h * 9) % 26), y + ((h * 11) % 26), 24, 18);
           }
           if (h > 15) {
             ctx.fillStyle =
               biome === 'shrine'
                 ? 'rgba(251, 113, 133, 0.34)'
+                : biome === 'autumn'
+                ? 'rgba(249, 115, 22, 0.36)'
+                : biome === 'eclipse'
+                ? 'rgba(192, 132, 252, 0.28)'
                 : biome === 'snow'
-                ? 'rgba(224, 242, 254, 0.28)'
+                ? 'rgba(224, 242, 254, 0.3)'
                 : biome === 'volcanic'
-                ? 'rgba(251, 146, 60, 0.28)'
-                : 'rgba(134, 239, 172, 0.2)';
+                ? 'rgba(251, 146, 60, 0.32)'
+                : biome === 'marsh'
+                ? 'rgba(94, 234, 212, 0.22)'
+                : 'rgba(134, 239, 172, 0.22)';
             ctx.fillRect(x + ((h * 11) % 44), y + ((h * 17) % 44), 5, 3);
             ctx.fillRect(x + ((h * 7) % 48), y + ((h * 13) % 48), 4, 3);
+          }
+          if (biome === 'eclipse' && h === 29) {
+            ctx.strokeStyle = 'rgba(192, 132, 252, 0.24)';
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(x + 16, y + 16, 32, 32);
           }
         }
       }
@@ -2748,12 +4039,11 @@ export class YokaiGameEngine {
   }
 
   private renderGroundDecals(ctx: CanvasRenderingContext2D, left: number, top: number) {
-    for (let i = 0; i < this.world.props.length; i++) {
-      const p = this.world.props[i];
-      if (p.kind !== 'pond' && p.kind !== 'boss_altar') continue;
-      if (p.x < left - 140 || p.x > left + this.viewW + 140 || p.y < top - 140 || p.y > top + this.viewH + 140) {
-        continue;
-      }
+    const right = left + this.viewW + 140;
+    const bottom = top + this.viewH + 140;
+    this.forEachPropInRect(left - 140, top - 140, right, bottom, (p) => {
+      if (p.kind !== 'pond' && p.kind !== 'boss_altar' && p.kind !== 'lava_crack') return;
+      if (p.x < left - 140 || p.x > right || p.y < top - 140 || p.y > bottom) return;
       if (p.kind === 'pond') {
         ctx.fillStyle = '#0e4a5f';
         ctx.beginPath();
@@ -2763,9 +4053,23 @@ export class YokaiGameEngine {
         ctx.beginPath();
         ctx.ellipse(p.x - 10, p.y - 6, 20, 10, 0, 0, Math.PI * 2);
         ctx.fill();
+      } else if (p.kind === 'lava_crack') {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(251, 146, 60, 0.65)';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(p.x - 24, p.y - 6);
+        ctx.lineTo(p.x - 6, p.y + 4);
+        ctx.lineTo(p.x + 12, p.y - 4);
+        ctx.lineTo(p.x + 26, p.y + 7);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(254, 240, 138, 0.72)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.restore();
       } else if (p.kind === 'boss_altar' && p.bossIndex) {
         const defeated = Boolean(this.save.defeatedBosses[`boss_${p.bossIndex.toString().padStart(2, '0')}`]);
-        const pulse = 0.55 + Math.sin(performance.now() * 0.004 + p.bossIndex) * 0.25;
+        const pulse = 0.55 + Math.sin(this.renderNow * 0.004 + p.bossIndex) * 0.25;
         ctx.save();
         ctx.strokeStyle = defeated ? 'rgba(52, 211, 153, 0.5)' : `rgba(244, 63, 94, ${pulse})`;
         ctx.lineWidth = 3;
@@ -2777,7 +4081,7 @@ export class YokaiGameEngine {
         ctx.stroke();
         // Rotating rune marks
         ctx.translate(p.x, p.y);
-        ctx.rotate(performance.now() * 0.0007);
+        ctx.rotate(this.renderNow * 0.0007);
         ctx.fillStyle = defeated ? '#34d399' : '#fde047';
         for (let k = 0; k < 6; k++) {
           const a = (k / 6) * Math.PI * 2;
@@ -2785,7 +4089,7 @@ export class YokaiGameEngine {
         }
         ctx.restore();
       }
-    }
+    });
 
     // Lingering sakuga battle marks on courtyard floor (slash fissures & scorched runes)
     for (let i = 0; i < this.groundMarks.length; i++) {
@@ -2853,10 +4157,28 @@ export class YokaiGameEngine {
       }
       ctx.restore();
     }
+    // Telegraph circles for pending Judradjim / Meteor impacts
+    for (const imp of this.pendingImpacts) {
+      const progress = Math.max(0, Math.min(1, 1 - imp.life / imp.maxLife));
+      ctx.save();
+      ctx.strokeStyle = imp.accentColor;
+      ctx.lineWidth = 2;
+      ctx.globalAlpha = 0.72;
+      ctx.beginPath();
+      ctx.ellipse(imp.x, imp.y, imp.radius, imp.radius * 0.56, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = imp.color;
+      ctx.globalAlpha = 0.14 + progress * 0.22;
+      ctx.beginPath();
+      ctx.ellipse(imp.x, imp.y, imp.radius * progress, imp.radius * 0.56 * progress, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
   private renderPickups(ctx: CanvasRenderingContext2D) {
-    const bob = Math.sin(performance.now() * 0.008) * 3;
+    const now = performance.now();
+    const bob = Math.sin(now * 0.008) * 3;
     for (const p of this.pickups) {
       ctx.save();
       if (p.kind === 'xp') {
@@ -2873,6 +4195,46 @@ export class YokaiGameEngine {
         ctx.beginPath();
         ctx.arc(p.x - 1, p.y - 1 + bob, 3, 0, Math.PI * 2);
         ctx.fill();
+      } else if (p.kind === 'magnet') {
+        const pulse = 1 + Math.sin(now * 0.012) * 0.18;
+        ctx.translate(p.x, p.y + bob);
+        ctx.scale(pulse, pulse);
+        ctx.fillStyle = '#0ea5e9';
+        ctx.beginPath();
+        ctx.moveTo(0, -10);
+        ctx.lineTo(9, 0);
+        ctx.lineTo(0, 10);
+        ctx.lineTo(-9, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#e0f2fe';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      } else if (p.kind === 'bomb') {
+        ctx.fillStyle = '#991b1b';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y + bob, 9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.fillStyle = '#fde047';
+        ctx.fillRect(p.x - 2, p.y - 12 + bob, 4, 5);
+      } else if (p.kind === 'chest') {
+        // Ornate golden spirit treasure chest with beacon aura!
+        ctx.strokeStyle = 'rgba(253, 224, 71, 0.72)';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y + bob, 16 + Math.sin(now * 0.01) * 3, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#78350f';
+        ctx.fillRect(p.x - 11, p.y - 7 + bob, 22, 15);
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(p.x - 11, p.y - 7 + bob, 22, 4);
+        ctx.fillRect(p.x - 3, p.y - 3 + bob, 6, 6);
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(p.x - 11, p.y - 7 + bob, 22, 15);
       } else {
         ctx.fillStyle = '#34d399';
         ctx.fillRect(p.x - 6, p.y - 3 + bob, 12, 6);
@@ -2883,8 +4245,10 @@ export class YokaiGameEngine {
   }
 
   private renderAfterimages(ctx: CanvasRenderingContext2D) {
+    const isAkari = this.selectedCharacter === 'akari';
     const sheet = this.atlas.playerSheet;
-    const useSheet = this.atlas.playerSheetLoaded && sheet;
+    const useSheet = isAkari && this.atlas.playerSheetLoaded && sheet;
+    const charFrames = this.atlas.characterFrames[this.selectedCharacter] ?? this.atlas.playerFrames;
     for (const a of this.afterimages) {
       const ratio = a.life / a.maxLife;
       ctx.save();
@@ -2896,8 +4260,8 @@ export class YokaiGameEngine {
         ctx.scale(a.facing, 1);
         ctx.drawImage(sheet, a.sheetCol * 112, a.sheetRow * 128, 112, 128, -drawW / 2, -drawH + 10, drawW, drawH);
       } else {
-        const sprite = this.atlas.playerFrames[a.frame];
-        ctx.scale(a.facing * 2, 2);
+        const sprite = charFrames[a.frame] ?? charFrames[0];
+        ctx.scale(a.facing * 2.1, 2.1);
         ctx.drawImage(sprite, -12, -22);
       }
       ctx.restore();
@@ -2905,54 +4269,60 @@ export class YokaiGameEngine {
   }
 
   private renderDepthSortedWorld(ctx: CanvasRenderingContext2D, left: number, top: number) {
-    const drawList: Array<{ y: number; draw: () => void }> = [];
+    const list = this.drawList;
+    list.length = 0;
+    const right = left + this.viewW + 120;
+    const bottom = top + this.viewH + 120;
 
-    // World Props
-    for (let i = 0; i < this.world.props.length; i++) {
-      const p = this.world.props[i];
-      if (p.kind === 'pond' || p.kind === 'boss_altar') continue;
-      if (p.x < left - 120 || p.x > left + this.viewW + 120 || p.y < top - 120 || p.y > top + this.viewH + 120) {
-        continue;
-      }
-      drawList.push({
+    // World Props via 512x512 spatial buckets (skip flat ground decals & broken urns)
+    this.forEachPropInRect(left - 120, top - 120, right, bottom, (p) => {
+      if (p.kind === 'pond' || p.kind === 'boss_altar' || p.kind === 'lava_crack') return;
+      if (p.kind === 'urn' && p.broken) return;
+      if (p.x < left - 120 || p.x > right || p.y < top - 120 || p.y > bottom) return;
+      list.push({
         y: p.y + (p.kind === 'torii' ? 18 : 0),
-        draw: () => {
-          const spriteKey = p.kind === 'tree' ? `tree_${p.biome}` : p.kind;
-          const sprite = this.atlas.props.get(spriteKey) ?? this.atlas.props.get('rock');
-          if (!sprite) return;
-          const scale = p.kind === 'torii' ? 2.4 : 2.0;
-          const w = sprite.width * scale;
-          const h = sprite.height * scale;
-          ctx.fillStyle = 'rgba(0,0,0,0.34)';
-          ctx.beginPath();
-          ctx.ellipse(p.x, p.y + 4, w * 0.28, 9, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.drawImage(sprite, Math.round(p.x - w / 2), Math.round(p.y - h + 8), Math.round(w), Math.round(h));
-        },
+        prop: p,
+        enemy: null,
+        isPlayer: false,
       });
-    }
+    });
 
     // Enemies (80 Ghosts & 20 Colossal Bosses!)
-    for (const e of this.enemies) {
-      if (e.x < left - 240 || e.x > left + this.viewW + 240 || e.y < top - 240 || e.y > top + this.viewH + 240) {
-        continue;
-      }
-      drawList.push({
-        y: e.y,
-        draw: () => this.drawEnemy(ctx, e),
-      });
+    const eRight = left + this.viewW + 240;
+    const eBottom = top + this.viewH + 240;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (e.x < left - 240 || e.x > eRight || e.y < top - 240 || e.y > eBottom) continue;
+      list.push({ y: e.y, prop: null, enemy: e, isPlayer: false });
     }
 
-    // Player Hunter
+    // Player Hunter (Akari)
     if (this.phase !== 'title') {
-      drawList.push({
-        y: this.py,
-        draw: () => this.drawPlayer(ctx),
-      });
+      list.push({ y: this.py, prop: null, enemy: null, isPlayer: true });
     }
 
-    drawList.sort((a, b) => a.y - b.y);
-    for (let i = 0; i < drawList.length; i++) drawList[i].draw();
+    list.sort((a, b) => a.y - b.y);
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i];
+      if (item.isPlayer) {
+        this.drawPlayer(ctx);
+      } else if (item.enemy) {
+        this.drawEnemy(ctx, item.enemy);
+      } else if (item.prop) {
+        const p = item.prop;
+        const spriteKey = p.kind === 'tree' ? `tree_${p.biome}` : p.kind;
+        const sprite = this.atlas.props.get(spriteKey) ?? this.atlas.props.get('rock');
+        if (!sprite) continue;
+        const scale = p.kind === 'torii' ? 2.4 : p.kind === 'urn' ? 1.5 : 2.0;
+        const w = sprite.width * scale;
+        const h = sprite.height * scale;
+        ctx.fillStyle = 'rgba(0,0,0,0.34)';
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y + 4, w * 0.28, 9, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.drawImage(sprite, Math.round(p.x - w / 2), Math.round(p.y - h + 8), Math.round(w), Math.round(h));
+      }
+    }
   }
 
   // Number of floating psychic weapons orbiting the mage per rarity tier
@@ -3299,21 +4669,45 @@ export class YokaiGameEngine {
     const speed = Math.hypot(this.pvx, this.pvy);
     const moving = speed > 15;
     const dead = this.defeatedLastBossDelay > 0;
-    const now = performance.now();
+    const now = this.renderNow;
     const aimA = this.getAimAngle();
     const activeWeapon = this.getActiveWeapon();
     const rank = RARITY_RANK[activeWeapon.rarity];
     const hoverBob = dead ? 0 : Math.sin(now * 0.0045) * (rank >= 3 ? 3.5 : 1.5) - (rank >= 4 ? 3 : 0);
 
     const profile = getSakugaProfile(activeWeapon);
+    const charDef = getCharacterById('akari');
+    let hasKagune = false;
+    let kaguneSkill: ActiveSkillInstance | undefined;
+    let hasMageSkill = false;
+    for (let i = 0; i < this.activeSkills.length; i++) {
+      const sk = this.activeSkills[i];
+      const pat = getSkillById(sk.skillId).pattern;
+      if (pat === 'kagune_lash') {
+        hasKagune = true;
+        kaguneSkill = sk;
+      } else if (pat === 'zoltraak_beam' || pat === 'judradjim_storm') {
+        hasMageSkill = true;
+      }
+    }
 
-    // 1. Ground psychic Bagua circle directly on the floor under the mage!
+    // 1. Ground psychic Bagua circle directly on the floor under Akari!
     if (!dead) {
       this.drawPsychicCircle(ctx, Math.round(this.px), Math.round(this.py + 5), 26 + rank * 6.5, activeWeapon, false, now);
     }
 
-    // 2. Back halo mandala behind her shoulders (Epic/Legendary/Mythic + subtle Rare!)
-    if (!dead && rank >= 2) {
+    // 2. Dynamic back halo (Frieren-style ornate seal when Akari equips mage skills, or weapon rank >= 2!)
+    if (!dead && hasMageSkill) {
+      drawMageHalo(
+        ctx,
+        Math.round(this.px),
+        Math.round(this.py + hoverBob),
+        this.psychicTime,
+        '#38bdf8',
+        '#fde047',
+        this.attackAnimTimer > 0
+      );
+    } else if (!dead && rank >= 2) {
       this.drawPsychicCircle(
         ctx,
         Math.round(this.px),
@@ -3325,8 +4719,26 @@ export class YokaiGameEngine {
       );
     }
 
-    // 2b. Dual celestial flowing silk ribbons ("hagoromo") behind her shoulders!
-    if (!dead) {
+    // Tokyo Ghoul Rinkaku Kagune back tentacles when Akari owns sk_kagune!
+    if (!dead && hasKagune && kaguneSkill) {
+      ctx.drawImage(this.glowSpriteRose, Math.round(this.px - 68), Math.round(this.py - 84 + hoverBob), 136, 136);
+      const kCount = Math.min(6, 3 + Math.floor(kaguneSkill.level / 2) + (kaguneSkill.evolved ? 2 : 0));
+      drawKaguneBackTentacles(
+        ctx,
+        Math.round(this.px),
+        Math.round(this.py + hoverBob),
+        aimA,
+        this.psychicTime,
+        kCount,
+        kaguneSkill.evolved,
+        this.attackAnimTimer > 0,
+        '#be123c',
+        '#fb7185'
+      );
+    }
+
+    // 2b. Dual celestial flowing silk ribbons ("hagoromo") behind hero shoulders!
+    if (!dead && this.selectedCharacter !== 'kagune') {
       drawCelestialRibbons(
         ctx,
         Math.round(this.px),
@@ -3334,8 +4746,8 @@ export class YokaiGameEngine {
         this.pvx,
         this.pvy,
         this.psychicTime,
-        profile.ribbonColor,
-        profile.secondaryColor,
+        this.selectedCharacter === 'kuro' ? '#e11d48' : profile.ribbonColor,
+        this.selectedCharacter === 'sylpha' ? '#fef08a' : profile.secondaryColor,
         rank,
         this.attackAnimTimer > 0
       );
@@ -3347,7 +4759,7 @@ export class YokaiGameEngine {
     ctx.save();
     ctx.translate(Math.round(this.px), Math.round(this.py));
 
-    // Ground contact shadow (shrinks softly as she levitates!)
+    // Ground contact shadow
     ctx.fillStyle = 'rgba(0, 0, 0, 0.44)';
     ctx.beginPath();
     ctx.ellipse(0, 5, dead ? 24 : Math.max(12, 18 - rank), dead ? 9 : 6.5, 0, 0, Math.PI * 2);
@@ -3358,10 +4770,11 @@ export class YokaiGameEngine {
       ctx.globalAlpha = 0.58;
     }
 
-    // Diegetic ground aiming arc pointing toward psychic target direction
+    // Diegetic ground aiming arc pointing toward target direction
     if (!dead) {
       ctx.save();
-      ctx.strokeStyle = rank >= 4 ? 'rgba(253, 224, 71, 0.85)' : 'rgba(253, 224, 71, 0.65)';
+      ctx.strokeStyle = charDef.accentColor;
+      ctx.globalAlpha = 0.72;
       ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.arc(0, 2, 28 + rank * 1.5, aimA - 0.36, aimA + 0.36);
@@ -3369,7 +4782,7 @@ export class YokaiGameEngine {
       ctx.restore();
     }
 
-    // Subtle psychic aura flash when hurt or casting high-tier finisher
+    // Subtle aura flash when hurt or casting high-tier finisher
     if ((this.pHitFlash > 0 || (this.attackAnimTimer > 0 && rank >= 4)) && !dead) {
       ctx.save();
       ctx.fillStyle = this.pHitFlash > 0 ? 'rgba(255, 255, 255, 0.45)' : activeWeapon.trailColor;
@@ -3381,12 +4794,7 @@ export class YokaiGameEngine {
     }
 
     const sheet = this.atlas.playerSheet;
-    if (this.atlas.playerSheetLoaded && sheet) {
-      // Schoolgirl sprite sheet (8x4 grid, 112x128 cells):
-      // Row 0: (0) Front, (1) Right, (2) Back, (3) Left, (4..7) Idle 0..3
-      // Row 1: (0..3) Walk Front, (4..7) Walk Side (right)
-      // Row 2: (0..3) Run Front,  (4..7) Run Side (right)
-      // Row 3: (0) Action 0, (1) Action 1, (2) Hurt, (3) Die
+    if (this.selectedCharacter === 'akari' && this.atlas.playerSheetLoaded && sheet) {
       let col = 4;
       let row = 0;
       let flipX = false;
@@ -3399,7 +4807,6 @@ export class YokaiGameEngine {
         row = 3;
         flipX = this.pFacing < 0;
       } else if (this.attackAnimTimer > 0) {
-        // Raised-hand telekinetic command pose!
         col = this.comboStep % 2 === 0 ? 0 : 1;
         row = 3;
         flipX = this.pFacing < 0;
@@ -3432,36 +4839,75 @@ export class YokaiGameEngine {
       ctx.drawImage(sheet, col * 112, row * 128, 112, 128, -drawW / 2, -drawH + 10, drawW, drawH);
       ctx.restore();
     } else {
+      const frames = this.atlas.characterFrames[this.selectedCharacter] ?? this.atlas.playerFrames;
       const frameIdx = moving ? (Math.floor(this.pAnimDist / 26) % 2 === 0 ? 1 : 2) : 0;
-      const sprite = this.atlas.playerFrames[frameIdx];
+      const sprite = frames[frameIdx] ?? frames[0];
       ctx.save();
       ctx.translate(0, hoverBob);
-      ctx.scale(this.pFacing * this.pSquashX * 2, this.pSquashY * 2);
-      ctx.drawImage(sprite, -12, -23);
+      ctx.scale(this.pFacing * this.pSquashX * 2.15, this.pSquashY * 2.15);
+      ctx.drawImage(sprite, -12, -24);
       ctx.restore();
     }
 
     ctx.restore();
 
-    // 4. Rising Xianxia double-helix spirit wisps spiraling upward around mage body
+    // 4. Rising spirit wisps spiraling upward around hero
     if (!dead) {
       drawRisingAuraWisps(
         ctx,
         Math.round(this.px),
         Math.round(this.py + hoverBob),
         this.psychicTime,
-        activeWeapon.trailColor,
-        profile.secondaryColor,
+        this.selectedCharacter === 'kagune' ? '#f43f5e' : activeWeapon.trailColor,
+        charDef.accentColor,
         rank
       );
     }
 
-    // 5. Foreground floating lead/attacking psychic weapons & motion ribbons (in front of character!)
+    // 5. Continuous orbiting active skills (ornate spinning Chakra Glaive blades!)
+    if (!dead) {
+      const synergy = computeBuildSynergy(this.activeSkills);
+      for (const inst of this.activeSkills) {
+        const def = getSkillById(inst.skillId);
+        if (def.pattern !== 'orbital_saws') continue;
+        const count = getSkillCount(def, inst.level, inst.evolved, this.pStats.bonusProjectiles, inst.bonusCount ?? 0, synergy.extraCount);
+        const orbitR = getSkillArea(def, inst.level, inst.evolved, this.pStats.areaMult, inst.bonusAreaPct ?? 0, synergy.areaMult);
+        const spd = inst.evolved ? 3.8 : 2.6;
+        const baseT = this.psychicTime * spd;
+        for (let b = 0; b < count; b++) {
+          const a = baseT + (b / count) * Math.PI * 2;
+          const bx = this.px + Math.cos(a) * orbitR;
+          const by = this.py + Math.sin(a) * orbitR * 0.78 - 10;
+          const sz = inst.evolved ? 22 : 16;
+          // Pre-baked ambient bloom sprite
+          ctx.drawImage(this.glowSpriteCyan, bx - sz * 1.8, by - sz * 1.8, sz * 3.6, sz * 3.6);
+          ctx.save();
+          ctx.translate(bx, by);
+          ctx.rotate(this.psychicTime * 11.5 + b);
+          // Dark ink rim ring
+          ctx.strokeStyle = '#090b12';
+          ctx.lineWidth = inst.evolved ? 6 : 4.5;
+          ctx.beginPath();
+          ctx.arc(0, 0, sz * 0.62, 0, Math.PI * 2);
+          ctx.stroke();
+          // 4 sweeping curved crescent scythe teeth!
+          for (let k = 0; k < 4; k++) {
+            const ka = (k * Math.PI) / 2;
+            drawTaperedCrescent(ctx, sz * 0.78, ka - 0.55, ka + 0.55, sz * 0.42, 0.14, k % 2 === 0 ? def.color : def.accentColor, 8);
+            drawTaperedCrescent(ctx, sz * 0.84, ka - 0.42, ka + 0.42, sz * 0.18, -0.1, '#ffffff', 6);
+          }
+          drawStarFlare(ctx, 0, 0, sz * 0.56, '#ffffff', 0.4);
+          ctx.restore();
+        }
+      }
+    }
+
+    // 6. Foreground floating lead/attacking psychic weapons & motion ribbons
     this.drawPsychicBladesLayer(ctx, 'front', activeWeapon, dead);
   }
 
   private drawEnemy(ctx: CanvasRenderingContext2D, e: EnemyEntity) {
-    const floatBob = Math.sin(performance.now() * 0.005 + e.animSeed) * (e.isBoss ? 8 : 4);
+    const floatBob = Math.sin(this.renderNow * 0.005 + e.animSeed) * (e.isBoss ? 8 : 4);
     ctx.save();
     ctx.translate(Math.round(e.x), Math.round(e.y));
 
@@ -3479,7 +4925,7 @@ export class YokaiGameEngine {
 
     if (e.isBoss && e.bossDef) {
       // Dramatic boss aura ring pulsing beneath colossal boss!
-      const pulse = 1 + Math.sin(performance.now() * 0.007) * 0.08;
+      const pulse = 1 + Math.sin(this.renderNow * 0.007) * 0.08;
       ctx.save();
       ctx.strokeStyle = e.phase === 3 ? '#f43f5e' : e.phase === 2 ? '#fb923c' : e.bossDef.accentColor;
       ctx.lineWidth = e.phase >= 2 ? 4 : 2.5;
@@ -3502,8 +4948,31 @@ export class YokaiGameEngine {
       }
       ctx.restore();
     } else if (e.ghostDef) {
+      const asc = e.ascension ?? 0;
+      if (e.isElite || asc > 0) {
+        const pulse = 1 + Math.sin(this.renderNow * 0.01 + e.animSeed) * 0.1;
+        const auraColor = e.isElite
+          ? '#fde047'
+          : asc === 1
+          ? '#c084fc'
+          : asc === 2
+          ? '#f43f5e'
+          : '#fde047';
+        if (e.isElite) {
+          ctx.drawImage(this.glowSprite, -e.radius * 2.1, -e.radius * 2.1 + 4, e.radius * 4.2, e.radius * 4.2);
+        }
+        ctx.save();
+        ctx.strokeStyle = auraColor;
+        ctx.lineWidth = e.isElite ? 2.6 : 1.7;
+        ctx.globalAlpha = (e.isElite ? 0.85 : 0.6) * koRatio;
+        ctx.beginPath();
+        ctx.arc(0, 4, e.radius * (e.isElite ? 1.18 : 1.05) * pulse, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
       const sprite = this.atlas.getGhostSprite(e.ghostDef);
-      const drawScale = e.ghostDef.size * 1.65;
+      const ascScale = 1 + Math.min(0.24, asc * 0.07);
+      const drawScale = e.ghostDef.size * (e.isElite ? 2.3 : 1.65) * ascScale;
       ctx.save();
       ctx.translate(0, floatBob - 8);
       ctx.scale(e.facing * drawScale, drawScale);
@@ -3515,14 +4984,14 @@ export class YokaiGameEngine {
       }
       ctx.restore();
 
-      // Compact enemy HP bar when damaged
-      if (e.hp < e.maxHp && e.state !== 'ko') {
-        const bw = 32;
+      // Compact enemy HP bar when damaged or Elite
+      if ((e.hp < e.maxHp || e.isElite) && e.state !== 'ko') {
+        const bw = e.isElite ? 44 : 32;
         ctx.fillStyle = 'rgba(9, 11, 18, 0.85)';
         ctx.fillRect(-bw / 2 - 1, -e.radius - 18, bw + 2, 5);
         ctx.fillStyle = '#fb7185';
         ctx.fillRect(-bw / 2, -e.radius - 17, Math.max(0, (e.ghostHp / e.maxHp) * bw), 3);
-        ctx.fillStyle = '#f43f5e';
+        ctx.fillStyle = e.isElite ? '#fde047' : '#f43f5e';
         ctx.fillRect(-bw / 2, -e.radius - 17, Math.max(0, (e.hp / e.maxHp) * bw), 3);
       }
     }
@@ -3531,53 +5000,154 @@ export class YokaiGameEngine {
   }
 
   private renderProjectiles(ctx: CanvasRenderingContext2D) {
-    for (const p of this.projectiles) {
+    const now = this.renderNow;
+    for (let i = 0; i < this.projectiles.length; i++) {
+      const p = this.projectiles[i];
+      if (p.shape === 'wave') {
+        const t = Math.max(0, Math.min(1, p.life / p.maxLife));
+        drawGreatCleaveWave(ctx, p.x, p.y, p.angle, p.radius, t, p.color, p.trailColor, p.secondaryColor ?? '#ffffff');
+        continue;
+      }
       ctx.save();
       ctx.translate(p.x, p.y);
       ctx.rotate(p.angle);
-      if (p.shape === 'ofuda') {
-        ctx.fillStyle = p.color;
-        ctx.fillRect(-8, -5, 16, 10);
-        ctx.fillStyle = '#991b1b';
-        ctx.fillRect(-4, -2, 8, 4);
-      } else if (p.shape === 'shuriken') {
-        ctx.rotate(performance.now() * 0.022);
-        ctx.fillStyle = p.color;
-        ctx.fillRect(-9, -2.5, 18, 5);
-        ctx.fillRect(-2.5, -9, 5, 18);
+      if (p.shape === 'blade') {
+        // Gate of Babylon ornate golden flying sword with tapered speed wake!
+        ctx.globalAlpha = 0.42;
         ctx.fillStyle = p.trailColor;
-        ctx.fillRect(-3, -3, 6, 6);
-      } else if (p.shape === 'arrow') {
-        ctx.fillStyle = p.trailColor;
-        ctx.fillRect(-16, -2.5, 22, 5);
+        ctx.beginPath();
+        ctx.moveTo(-42, 0);
+        ctx.lineTo(-8, -5.5);
+        ctx.lineTo(-8, 5.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        // Dark ink blade silhouette
+        ctx.fillStyle = '#090b12';
+        ctx.beginPath();
+        ctx.moveTo(23, 0);
+        ctx.lineTo(-10, -5.5);
+        ctx.lineTo(-10, 5.5);
+        ctx.closePath();
+        ctx.fill();
+        // Luminous double-edged steel/gold blade
         ctx.fillStyle = '#ffffff';
-        ctx.fillRect(-10, -1, 20, 2);
+        ctx.beginPath();
+        ctx.moveTo(20, 0);
+        ctx.lineTo(-8, -3.5);
+        ctx.lineTo(-8, 3.5);
+        ctx.closePath();
+        ctx.fill();
         ctx.fillStyle = p.color;
-        ctx.fillRect(6, -4, 6, 8);
+        ctx.fillRect(-10, -1, 22, 2);
+        // Ornate crossguard & pommel
+        ctx.fillStyle = p.trailColor;
+        ctx.fillRect(-11, -8, 4, 16);
+        ctx.fillRect(-19, -2, 8, 4);
+        drawStarFlare(ctx, 19, 0, 7, '#ffffff', 0.25);
+      } else if (p.shape === 'ofuda') {
+        // Ornate paper talisman with glowing wake & vermilion border
+        ctx.globalAlpha = 0.35;
+        ctx.fillStyle = p.trailColor;
+        ctx.beginPath();
+        ctx.moveTo(-28, 0);
+        ctx.lineTo(-6, -6);
+        ctx.lineTo(-6, 6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = '#090b12';
+        ctx.fillRect(-10, -7, 20, 14);
+        ctx.fillStyle = p.color;
+        ctx.fillRect(-9, -6, 18, 12);
+        ctx.strokeStyle = '#dc2626';
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(-7.5, -4.5, 15, 9);
+        ctx.fillStyle = '#7f1d1d';
+        ctx.fillRect(-5, -1.5, 10, 3);
+        ctx.fillRect(-1, -4, 2, 8);
+      } else if (p.shape === 'shuriken') {
+        ctx.rotate(now * 0.024);
+        for (let k = 0; k < 4; k++) {
+          const ka = (k * Math.PI) / 2;
+          drawTaperedCrescent(ctx, 10, ka - 0.55, ka + 0.55, 6.2, 0.12, p.color, 6);
+        }
+        drawStarFlare(ctx, 0, 0, 8, '#ffffff', 0);
+      } else if (p.shape === 'arrow') {
+        // Tapered spirit arrow with glowing wings & crystal head
+        ctx.globalAlpha = 0.38;
+        ctx.fillStyle = p.trailColor;
+        ctx.beginPath();
+        ctx.moveTo(-36, 0);
+        ctx.lineTo(-8, -4.5);
+        ctx.lineTo(-8, 4.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = p.trailColor;
+        ctx.beginPath();
+        ctx.moveTo(-16, -6);
+        ctx.lineTo(-8, 0);
+        ctx.lineTo(-16, 6);
+        ctx.lineTo(-11, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(-12, -1.4, 22, 2.8);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.moveTo(18, 0);
+        ctx.lineTo(6, -5.5);
+        ctx.lineTo(9, 0);
+        ctx.lineTo(6, 5.5);
+        ctx.closePath();
+        ctx.fill();
+      } else if (p.shape === 'petal') {
+        // Luminous swirling sakura/spirit dart with tapered tail
+        ctx.globalAlpha = 0.45;
+        ctx.fillStyle = p.trailColor;
+        ctx.beginPath();
+        ctx.moveTo(-24, 0);
+        ctx.lineTo(0, -5);
+        ctx.lineTo(0, 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.moveTo(11, 0);
+        ctx.quadraticCurveTo(0, -7.5, -9, -3.5);
+        ctx.lineTo(-5, 0);
+        ctx.lineTo(-9, 3.5);
+        ctx.quadraticCurveTo(0, 7.5, 11, 0);
+        ctx.closePath();
+        ctx.fill();
+        drawStarFlare(ctx, 4, 0, 5.5, '#ffffff', 0.3);
       } else {
+        // Glowing spirit orb with aura & crisp star core
+        ctx.globalAlpha = 0.36;
+        ctx.fillStyle = p.trailColor;
+        ctx.beginPath();
+        ctx.arc(0, 0, p.radius * 1.55, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
         ctx.fillStyle = p.color;
         ctx.beginPath();
         ctx.arc(0, 0, p.radius, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.arc(0, 0, p.radius * 0.45, 0, Math.PI * 2);
-        ctx.fill();
+        drawStarFlare(ctx, 0, 0, p.radius * 1.15, '#ffffff', now * 0.008);
       }
       ctx.restore();
     }
   }
 
-  // Sweeping Donghua/anime crescent sword slash ribbons, X-cleaves & exploding Bagua mandalas!
+  // Sweeping Donghua/anime crescent sword slash ribbons, X-cleaves, Sakuga FX, Kagune, Zoltraak & Domain Novas!
   private renderSlashes(ctx: CanvasRenderingContext2D) {
     for (const s of this.slashes) {
       const t = Math.max(0, s.life / s.maxLife);
       const inten = s.intensity ?? 1;
-      ctx.save();
-      ctx.translate(s.x, s.y);
-      ctx.rotate(s.angle);
-      ctx.globalAlpha = Math.pow(t, 0.65);
 
+      // Self-transforming world-space VFX (fixes previous double-translate/rotate bug!)
       if (s.kind === 'sakuga' && s.fxStyle) {
         drawSakugaEffect(
           ctx,
@@ -3591,56 +5161,63 @@ export class YokaiGameEngine {
           s.secondaryColor ?? '#ffffff',
           inten
         );
-      } else if (s.kind === 'mandala_burst') {
-        const r = s.radius * (0.28 + (1 - t) * 0.82);
-        ctx.rotate((1 - t) * 2.2);
-        // Outer blazing shockwave ring
-        ctx.strokeStyle = s.trailColor;
-        ctx.lineWidth = (10 + inten * 2.5) * t;
-        ctx.beginPath();
-        ctx.arc(0, 0, r, 0, Math.PI * 2);
-        ctx.stroke();
+        continue;
+      }
+      if (s.kind === 'kagune_lash') {
+        drawKaguneLash(ctx, s.x, s.y, s.angle, s.radius, t, s.color, s.secondaryColor ?? '#fecdd3', s.accentColor ?? '#fde047');
+        continue;
+      }
+      if (s.kind === 'zoltraak_beam') {
+        drawZoltraakBeam(ctx, s.x, s.y, s.angle, s.radius, s.width ?? 18, t, s.color, s.secondaryColor ?? '#e0f2fe', s.accentColor ?? '#fde047');
+        continue;
+      }
+      if (s.kind === 'judradjim_pillar') {
+        drawJudradjimPillar(ctx, s.x, s.y, s.radius, t, s.color, s.secondaryColor ?? '#fef08a', s.accentColor ?? '#ffffff');
+        continue;
+      }
+      if (s.kind === 'great_wave') {
+        drawGreatCleaveWave(ctx, s.x, s.y, s.angle, s.radius, t, s.color, s.secondaryColor ?? '#e0f2fe', s.accentColor ?? '#ffffff');
+        continue;
+      }
+      if (s.kind === 'domain_nova') {
+        drawDomainNova(ctx, s.x, s.y, s.radius, t, s.color, s.secondaryColor ?? '#fde047', s.accentColor ?? '#ffffff');
+        continue;
+      }
+      if (s.kind === 'portal_gate') {
+        drawPortalGate(ctx, s.x, s.y, s.angle, 1.0, t, s.color, s.accentColor ?? '#fde047');
+        continue;
+      }
 
-        // Inner bright razor ring
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = (3 + inten * 0.6) * t;
-        ctx.beginPath();
-        ctx.arc(0, 0, r * 0.96, 0, Math.PI * 2);
-        ctx.stroke();
+      ctx.save();
+      ctx.translate(s.x, s.y);
+      ctx.rotate(s.angle);
+      ctx.globalAlpha = Math.pow(t, 0.65);
 
-        // Dual counter-rotated Xianxia Bagua squares inside burst!
-        ctx.strokeStyle = inten >= 4 ? '#fde047' : s.color;
-        ctx.lineWidth = 2.6 * t;
-        for (let sq = 0; sq < 2; sq++) {
-          ctx.beginPath();
-          for (let k = 0; k <= 4; k++) {
-            const a = (k / 4) * Math.PI * 2 + (sq * Math.PI) / 4;
-            const px = Math.cos(a) * r * 0.78;
-            const py = Math.sin(a) * r * 0.78;
-            if (k === 0) ctx.moveTo(px, py);
-            else ctx.lineTo(px, py);
-          }
-          ctx.stroke();
-        }
-        // Radiating needle spikes for mythic/legendary brutality
+      if (s.kind === 'mandala_burst') {
+        const r = s.radius * (0.3 + (1 - t) * 0.8);
+        drawOrnateMagicCircle(ctx, r, (1 - t) * 2.2, s.trailColor, inten >= 4 ? '#fde047' : s.color, Math.pow(t, 0.55), 8);
         if (inten >= 4) {
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 2.2 * t;
           for (let i = 0; i < 8; i++) {
-            const a = (i / 8) * Math.PI * 2;
-            ctx.beginPath();
-            ctx.moveTo(Math.cos(a) * r * 0.65, Math.sin(a) * r * 0.65);
-            ctx.lineTo(Math.cos(a) * r * 1.24, Math.sin(a) * r * 1.24);
-            ctx.stroke();
+            const a = (i / 8) * Math.PI * 2 + (1 - t) * 1.1;
+            drawStarFlare(ctx, Math.cos(a) * r * 1.05, Math.sin(a) * r * 1.05, 12 * t + 3, '#ffffff', a);
           }
         }
+        drawStarFlare(ctx, 0, 0, r * 0.36 * t + 4, '#ffffff', (1 - t) * 3);
       } else if (s.kind === 'x_cleave') {
-        const len = s.radius * (0.75 + (1 - t) * 0.55);
-        const wOuter = (14 + inten * 3) * t;
-        const wCore = (5 + inten * 1) * t;
+        const len = s.radius * (0.78 + (1 - t) * 0.52);
+        const wOuter = (18 + inten * 3.5) * t;
+        const wCore = (7 + inten * 1.2) * t;
         for (const diag of [-0.68, 0.68]) {
           ctx.save();
           ctx.rotate(diag);
+          ctx.fillStyle = '#090b12';
+          ctx.beginPath();
+          ctx.moveTo(-len * 1.04, 0);
+          ctx.lineTo(0, -wOuter * 1.25);
+          ctx.lineTo(len * 1.04, 0);
+          ctx.lineTo(0, wOuter * 1.25);
+          ctx.closePath();
+          ctx.fill();
           ctx.fillStyle = s.trailColor;
           ctx.beginPath();
           ctx.moveTo(-len, 0);
@@ -3649,7 +5226,6 @@ export class YokaiGameEngine {
           ctx.lineTo(0, wOuter);
           ctx.closePath();
           ctx.fill();
-
           ctx.fillStyle = '#ffffff';
           ctx.beginPath();
           ctx.moveTo(-len * 0.92, 0);
@@ -3660,71 +5236,52 @@ export class YokaiGameEngine {
           ctx.fill();
           ctx.restore();
         }
+        drawStarFlare(ctx, 0, 0, (24 + inten * 6) * t, '#ffffff', 0.4);
       } else if (s.kind === 'ring') {
-        const r = s.radius * (0.35 + (1 - t) * 0.72);
-        ctx.strokeStyle = s.trailColor;
-        ctx.lineWidth = (12 + inten * 1.8) * t;
-        ctx.beginPath();
-        ctx.arc(0, 0, r, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 4 * t;
-        ctx.beginPath();
-        ctx.arc(0, 0, r, 0, Math.PI * 2);
-        ctx.stroke();
+        const r = s.radius * (0.38 + (1 - t) * 0.72);
+        drawOrnateMagicCircle(ctx, r, (1 - t) * 1.8, s.trailColor, s.color, Math.pow(t, 0.58), 6);
       } else if (s.kind === 'thrust') {
-        const len = s.radius * (0.85 + (1 - t) * 0.3);
-        const w = (13 + inten * 2.5) * t;
+        const len = s.radius * (0.88 + (1 - t) * 0.3);
+        const w = (15 + inten * 2.8) * t;
+        ctx.fillStyle = '#090b12';
+        ctx.beginPath();
+        ctx.moveTo(-18, -w * 1.28);
+        ctx.lineTo(len * 1.04, 0);
+        ctx.lineTo(-18, w * 1.28);
+        ctx.lineTo(4, 0);
+        ctx.closePath();
+        ctx.fill();
         ctx.fillStyle = s.trailColor;
         ctx.beginPath();
         ctx.moveTo(-16, -w);
         ctx.lineTo(len, 0);
         ctx.lineTo(-16, w);
+        ctx.lineTo(6, 0);
         ctx.closePath();
         ctx.fill();
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
-        ctx.moveTo(-10, -w * 0.36);
+        ctx.moveTo(-8, -w * 0.38);
         ctx.lineTo(len * 0.96, 0);
-        ctx.lineTo(-10, w * 0.36);
+        ctx.lineTo(-8, w * 0.38);
         ctx.closePath();
         ctx.fill();
+        drawStarFlare(ctx, len * 0.92, 0, 12 * t + 2, '#ffffff', 0);
       } else {
-        const rOuter = s.radius * (0.94 + (1 - t) * 0.14);
+        const rOuter = s.radius * (0.94 + (1 - t) * 0.16);
         const startA = -s.arc * 0.5;
         const endA = s.arc * 0.5;
-
-        // Outer colored anime slash ribbon (heavier & wilder on Legendary/Mythic!)
-        ctx.strokeStyle = s.trailColor;
-        ctx.lineWidth = (22 + inten * 4.5) * t;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.arc(0, 0, rOuter, startA, endA);
-        ctx.stroke();
-
-        // Mid vivid blade tint
-        ctx.strokeStyle = s.color;
-        ctx.lineWidth = (11 + inten * 2.2) * t;
-        ctx.beginPath();
-        ctx.arc(0, 0, rOuter + 2, startA + 0.05, endA - 0.05);
-        ctx.stroke();
-
-        // Razor white inner core
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = (4 + inten * 0.9) * t;
-        ctx.beginPath();
-        ctx.arc(0, 0, rOuter + 3, startA + 0.12, endA - 0.12);
-        ctx.stroke();
-
-        // High-rarity secondary outer energy echo arc
+        const thick = (26 + inten * 4.8) * t;
+        // Ink rim + tapered crescent ribbon + bright leading razor crest!
+        drawTaperedCrescent(ctx, rOuter - 4, startA, endA, thick * 1.18, 0.14, '#090b12', 18);
+        drawTaperedCrescent(ctx, rOuter, startA, endA, thick, 0.08, s.trailColor, 18);
+        drawTaperedCrescent(ctx, rOuter + 3, startA + 0.08, endA - 0.08, thick * 0.52, -0.04, s.color, 16);
+        drawTaperedCrescent(ctx, rOuter + 6, startA + 0.16, endA - 0.16, thick * 0.24, -0.18, '#ffffff', 14);
         if (inten >= 3) {
-          ctx.globalAlpha = Math.pow(t, 0.8) * 0.65;
-          ctx.strokeStyle = inten === 5 ? '#fde047' : s.color;
-          ctx.lineWidth = (4 + inten) * t;
-          ctx.beginPath();
-          ctx.arc(0, 0, rOuter + 14 + (1 - t) * 18, startA + 0.1, endA - 0.1);
-          ctx.stroke();
+          ctx.globalAlpha = Math.pow(t, 0.8) * 0.7;
+          drawTaperedCrescent(ctx, rOuter + 14 + (1 - t) * 18, startA + 0.12, endA - 0.12, thick * 0.26, 0, inten === 5 ? '#fde047' : s.color, 14);
         }
+        drawStarFlare(ctx, rOuter + 6, 0, (10 + inten * 1.8) * t, '#ffffff', (1 - t) * 3);
       }
       ctx.restore();
     }
@@ -3756,18 +5313,39 @@ export class YokaiGameEngine {
   }
 
   private renderParticles(ctx: CanvasRenderingContext2D) {
+    // Batch all rain streaks into ONE single stroke call for huge FPS gain!
+    let hasRain = false;
+    ctx.strokeStyle = 'rgba(186, 230, 253, 0.52)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
     for (let i = 0; i < MAX_PARTICLES; i++) {
       const p = this.particles[i];
-      if (!p.active) continue;
+      if (!p.active || p.kind !== 'rain') continue;
+      hasRain = true;
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(p.x + p.vx * 0.032, p.y + p.vy * 0.032);
+    }
+    if (hasRain) {
+      ctx.globalAlpha = 0.72;
+      ctx.stroke();
+    }
+
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      const p = this.particles[i];
+      if (!p.active || p.kind === 'rain') continue;
       const alpha = Math.max(0, Math.min(1, p.life / p.maxLife));
       ctx.globalAlpha = alpha;
       ctx.fillStyle = p.color;
       if (p.kind === 'petal') {
-        ctx.save();
-        ctx.translate(p.x, p.y);
-        ctx.rotate(p.life * 4);
-        ctx.fillRect(-p.size, -p.size * 0.5, p.size * 2, p.size);
-        ctx.restore();
+        const s = p.size;
+        const wobble = Math.sin(p.life * 6) * s * 0.6;
+        ctx.beginPath();
+        ctx.moveTo(p.x - s, p.y + wobble);
+        ctx.lineTo(p.x, p.y - s * 0.65);
+        ctx.lineTo(p.x + s, p.y - wobble);
+        ctx.lineTo(p.x, p.y + s * 0.65);
+        ctx.closePath();
+        ctx.fill();
       } else {
         ctx.fillRect(p.x - p.size * 0.5, p.y - p.size * 0.5, p.size, p.size);
       }
@@ -3776,7 +5354,7 @@ export class YokaiGameEngine {
   }
 
   private renderLanternGlows(ctx: CanvasRenderingContext2D, left: number, top: number) {
-    const now = performance.now() * 0.005;
+    const now = this.renderNow * 0.005;
     for (let i = 0; i < this.world.lanterns.length; i++) {
       const l = this.world.lanterns[i];
       if (l.x < left - 90 || l.x > left + this.viewW + 90 || l.y < top - 90 || l.y > top + this.viewH + 90) {
@@ -3788,26 +5366,53 @@ export class YokaiGameEngine {
   }
 
   private renderFloatingTexts(ctx: CanvasRenderingContext2D) {
+    if (this.texts.length === 0) return;
     ctx.textAlign = 'center';
-    for (const t of this.texts) {
+    let lastFont = '';
+    for (let i = 0; i < this.texts.length; i++) {
+      const t = this.texts[i];
       const alpha = Math.max(0, Math.min(1, t.life / t.maxLife));
-      const punch = t.life > t.maxLife * 0.78 ? 1.28 : 1.0;
-      ctx.save();
+      const font = t.isCrit ? '700 18px "JetBrains Mono", monospace' : '700 13px "JetBrains Mono", monospace';
+      if (font !== lastFont) {
+        ctx.font = font;
+        lastFont = font;
+      }
       ctx.globalAlpha = alpha;
-      ctx.translate(t.x, t.y);
-      if (t.isCrit) ctx.rotate(-0.12);
-      ctx.scale(t.scale * punch, t.scale * punch);
-      ctx.font = t.isCrit ? '700 18px "JetBrains Mono", monospace' : '700 13px "JetBrains Mono", monospace';
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = 'rgba(8, 10, 18, 0.94)';
-      ctx.strokeText(t.text, 0, 0);
-      ctx.fillStyle = t.color;
-      ctx.fillText(t.text, 0, 0);
-      ctx.restore();
+      const x = Math.round(t.x);
+      const y = Math.round(t.y);
+      if (t.isCrit) {
+        const punch = t.life > t.maxLife * 0.78 ? 1.24 : 1.0;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(-0.1);
+        ctx.scale(t.scale * punch, t.scale * punch);
+        ctx.fillStyle = '#080a12';
+        ctx.fillText(t.text, 1.5, 1.5);
+        ctx.fillStyle = t.color;
+        ctx.fillText(t.text, 0, 0);
+        ctx.restore();
+      } else {
+        ctx.fillStyle = '#080a12';
+        ctx.fillText(t.text, x + 1, y + 1);
+        ctx.fillStyle = t.color;
+        ctx.fillText(t.text, x, y);
+      }
     }
+    ctx.globalAlpha = 1;
   }
 
   private renderAtmosphere(ctx: CanvasRenderingContext2D) {
+    // Stage sky tint wash + distant lightning flash during storms!
+    ctx.fillStyle = this.stageDef.skyTint;
+    ctx.fillRect(0, 0, this.viewW, this.viewH);
+
+    if (this.lightningFlash > 0) {
+      ctx.fillStyle = '#e0f2fe';
+      ctx.globalAlpha = this.lightningFlash * 0.24;
+      ctx.fillRect(0, 0, this.viewW, this.viewH);
+      ctx.globalAlpha = 1;
+    }
+
     // Lightweight edge atmospheric framing (zero full-screen software bitmap blit!)
     const gx = Math.max(0, Math.min(this.terrainCols - 1, Math.floor(this.camX / 64)));
     const gy = Math.max(0, Math.min(this.terrainRows - 1, Math.floor(this.camY / 64)));
@@ -3821,20 +5426,40 @@ export class YokaiGameEngine {
 
   private renderSpeedLines(ctx: CanvasRenderingContext2D, alpha: number) {
     ctx.save();
-    ctx.globalAlpha = alpha * 0.65;
+    ctx.globalAlpha = alpha * 0.62;
     ctx.strokeStyle = '#ffffff';
-    const cx = this.viewW / 2;
-    const cy = this.viewH / 2;
+    const cx = this.viewW * 0.5;
+    const cy = this.viewH * 0.5;
     const maxR = Math.hypot(cx, cy);
-    for (let i = 0; i < 36; i++) {
-      const a = (i / 36) * Math.PI * 2 + performance.now() * 0.008;
-      const inner = maxR * (0.42 + ((i * 37) % 10) * 0.025);
-      ctx.lineWidth = (i % 3 === 0 ? 3.5 : 1.5);
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner);
-      ctx.lineTo(cx + Math.cos(a) * maxR, cy + Math.sin(a) * maxR);
-      ctx.stroke();
+    const spin = this.renderNow * 0.008;
+    const count = 24;
+    const step = (Math.PI * 2) / count;
+
+    // Batch thin and thick speed lines into 2 stroke calls instead of 36 separate strokes
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (let i = 0; i < count; i++) {
+      if (i % 3 === 0) continue;
+      const a = i * step + spin;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const inner = maxR * (0.44 + ((i * 37) % 10) * 0.024);
+      ctx.moveTo(cx + ca * inner, cy + sa * inner);
+      ctx.lineTo(cx + ca * maxR, cy + sa * maxR);
     }
+    ctx.stroke();
+
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    for (let i = 0; i < count; i += 3) {
+      const a = i * step + spin;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const inner = maxR * (0.42 + ((i * 37) % 10) * 0.024);
+      ctx.moveTo(cx + ca * inner, cy + sa * inner);
+      ctx.lineTo(cx + ca * maxR, cy + sa * maxR);
+    }
+    ctx.stroke();
     ctx.restore();
   }
 

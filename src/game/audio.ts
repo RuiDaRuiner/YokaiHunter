@@ -1,6 +1,9 @@
 class SoundEngine {
   private ctx: AudioContext | null = null;
   public muted = false;
+  private activeVoices = 0;
+  private readonly maxVoices = 14;
+  private lastPlayed: Record<string, number> = {};
 
   public unlock() {
     if (this.muted) return;
@@ -17,6 +20,15 @@ class SoundEngine {
     }
   }
 
+  private canPlay(key: string, cooldownMs: number): boolean {
+    if (this.muted || !this.ctx || this.activeVoices >= this.maxVoices) return false;
+    const now = performance.now();
+    const prev = this.lastPlayed[key] ?? 0;
+    if (now - prev < cooldownMs) return false;
+    this.lastPlayed[key] = now;
+    return true;
+  }
+
   private playTone(
     freqStart: number,
     freqEnd: number,
@@ -24,10 +36,11 @@ class SoundEngine {
     type: OscillatorType,
     volume = 0.08
   ) {
-    if (this.muted || !this.ctx) return;
+    if (this.muted || !this.ctx || this.activeVoices >= this.maxVoices) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
+    this.activeVoices++;
     osc.type = type;
     osc.frequency.setValueAtTime(freqStart, now);
     osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), now + duration);
@@ -35,41 +48,52 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
     osc.connect(gain);
     gain.connect(this.ctx.destination);
+    osc.onended = () => {
+      this.activeVoices = Math.max(0, this.activeVoices - 1);
+      osc.disconnect();
+      gain.disconnect();
+    };
     osc.start(now);
     osc.stop(now + duration + 0.02);
   }
 
   public slash(pitchVar = 1) {
+    if (!this.canPlay('slash', 65)) return;
     this.playTone(540 * pitchVar, 160 * pitchVar, 0.11, 'sawtooth', 0.045);
     this.playTone(900 * pitchVar, 320 * pitchVar, 0.08, 'triangle', 0.035);
   }
 
   public shoot(pitchVar = 1) {
+    if (!this.canPlay('shoot', 55)) return;
     this.playTone(720 * pitchVar, 260 * pitchVar, 0.09, 'triangle', 0.04);
   }
 
   public hit(isCrit: boolean) {
+    if (!this.canPlay(isCrit ? 'crit' : 'hit', isCrit ? 60 : 52)) return;
     if (isCrit) {
-      this.playTone(980, 210, 0.14, 'square', 0.07);
-      this.playTone(180, 60, 0.18, 'sawtooth', 0.08);
+      this.playTone(980, 210, 0.14, 'square', 0.065);
+      this.playTone(180, 60, 0.16, 'sawtooth', 0.07);
     } else {
       const jitter = 0.92 + Math.random() * 0.16;
-      this.playTone(260 * jitter, 110 * jitter, 0.07, 'triangle', 0.05);
+      this.playTone(260 * jitter, 110 * jitter, 0.065, 'triangle', 0.048);
     }
   }
 
   public kill() {
+    if (!this.canPlay('kill', 55)) return;
     const jitter = 0.9 + Math.random() * 0.2;
-    this.playTone(420 * jitter, 880 * jitter, 0.11, 'sine', 0.055);
+    this.playTone(420 * jitter, 880 * jitter, 0.1, 'sine', 0.05);
   }
 
   public dash() {
+    if (!this.canPlay('dash', 80)) return;
     this.playTone(320, 920, 0.14, 'sine', 0.05);
     this.playTone(180, 80, 0.16, 'triangle', 0.04);
   }
 
   public pickup() {
-    this.playTone(680 + Math.random() * 140, 1080, 0.07, 'sine', 0.035);
+    if (!this.canPlay('pickup', 48)) return;
+    this.playTone(680 + Math.random() * 140, 1080, 0.065, 'sine', 0.032);
   }
 
   public levelUp() {
@@ -91,6 +115,7 @@ class SoundEngine {
   }
 
   public playerHurt() {
+    if (!this.canPlay('hurt', 110)) return;
     this.playTone(220, 65, 0.2, 'sawtooth', 0.09);
   }
 

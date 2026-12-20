@@ -1,4 +1,4 @@
-import type { HudSnapshot } from '../game/types';
+import type { ChestReward, HudSnapshot } from '../game/types';
 
 interface PauseModalProps {
   onResume: () => void;
@@ -61,6 +61,48 @@ export function PauseModal({
   );
 }
 
+interface ChestModalProps {
+  rewards: ChestReward[];
+  onClose: () => void;
+}
+
+export function ChestModal({ rewards, onClose }: ChestModalProps) {
+  return (
+    <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#06080f]/82 p-4">
+      <div className="w-full max-w-md bg-[#131120] border-2 border-[#fde047] p-6 text-center shadow-[0_18px_56px_rgba(253,224,71,0.18)]">
+        <div className="text-[11px] font-mono-num tracking-widest uppercase text-[#fde047]">
+          Peti Pusaka Terbuka
+        </div>
+        <h2 className="font-display text-2xl font-bold text-[#f7f2e8] mt-1 mb-5">
+          Anugerah Yokai Elit
+        </h2>
+
+        <div className="flex flex-col gap-2.5 mb-6 text-left">
+          {rewards.map((r, i) => (
+            <div
+              key={`${r.title}_${i}`}
+              className="bg-[#1b192c] border border-white/12 px-4 py-3"
+            >
+              <div className="font-display text-sm font-bold" style={{ color: r.accent }}>
+                {r.title}
+              </div>
+              <div className="text-xs text-[#cbd5e1] mt-0.5">{r.description}</div>
+            </div>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="w-full py-3 text-sm font-bold bg-[#fde047] hover:bg-[#fef08a] text-[#090b12] cursor-pointer"
+        >
+          Lanjutkan [Enter]
+        </button>
+      </div>
+    </div>
+  );
+}
+
 interface GameOverModalProps {
   hud: HudSnapshot;
   onRestart: () => void;
@@ -78,7 +120,7 @@ export function GameOverModal({ hud, onRestart, onOpenArmory, onTitle }: GameOve
             isVictory ? 'text-[#34d399]' : 'text-[#fb7185]'
           }`}
         >
-          {isVictory ? 'Semua 20 Bos Ditebas' : 'Perburuan Berakhir'}
+          Stage {hud.stageId}{hud.stageLoop > 0 ? ` (+${hud.stageLoop})` : ''} · Tier {hud.difficultyTier} · {hud.stageName}
         </div>
         <h2 className="font-display text-3xl font-bold text-[#f7f2e8] mt-1 mb-6">
           {isVictory ? 'Kemenangan Legendaris' : 'Gugur di Bawah Bulan'}
@@ -96,9 +138,9 @@ export function GameOverModal({ hud, onRestart, onOpenArmory, onTitle }: GameOve
             <div className="font-mono-num text-lg font-bold text-[#f7f2e8]">{hud.kills}</div>
           </div>
           <div className="bg-[#161b29] border border-white/10 p-3">
-            <div className="text-[10px] uppercase text-[#94a3b8]">Tier</div>
+            <div className="text-[10px] uppercase text-[#94a3b8]">Gelombang</div>
             <div className="font-mono-num text-lg font-bold text-[#fda4af]">
-              {hud.difficultyTier}
+              {hud.waveNumber}
             </div>
           </div>
         </div>

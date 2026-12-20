@@ -168,7 +168,7 @@ export function ArmoryModal({
                           )}
                         </div>
                         <div className="text-[10px] text-[#94a3b8] uppercase tracking-wider">
-                          {w.rarity} · {w.family} · {w.effect === 'none' ? 'standar' : w.effect}
+                          {w.rarity} · {w.family} · {w.attackPattern.replace('_', ' ')}
                         </div>
                         <p className="text-xs text-[#cbd5e1] mt-1 leading-snug">{w.description}</p>
                       </div>
