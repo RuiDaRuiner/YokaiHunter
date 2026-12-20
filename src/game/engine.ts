@@ -141,6 +141,8 @@ interface AfterimageVfx {
   maxLife: number;
   tint: string;
   frame: number;
+  sheetCol: number;
+  sheetRow: number;
 }
 
 interface FloatingText {
@@ -229,6 +231,12 @@ export class YokaiGameEngine {
   private pStats: PlayerStatsSnapshot;
   private activeSlot = 0;
   private attackCooldown = 0;
+  private attackAnimTimer = 0;
+  private attackAnimMax = 0.22;
+  private attackSwingDir = 1;
+  private lastAimAngle = 0;
+  private moveDirY = 0;
+  private weaponTipAccum = 0;
   private comboStep = 0;
   private dashTimer = 0;
   private dashCd = 0;
@@ -418,6 +426,9 @@ export class YokaiGameEngine {
     this.dashCooldownReset();
     this.pInvuln = 0.6;
     this.pHitFlash = 0;
+    this.attackAnimTimer = 0;
+    this.attackSwingDir = 1;
+    this.moveDirY = 0;
     this.kills = 0;
     this.runCoins = 0;
     this.score = 0;
@@ -971,6 +982,7 @@ export class YokaiGameEngine {
     this.pInvuln = Math.max(0, this.pInvuln - dt);
     this.pHitFlash = Math.max(0, this.pHitFlash - dt);
     this.attackCooldown = Math.max(0, this.attackCooldown - dt);
+    this.attackAnimTimer = Math.max(0, this.attackAnimTimer - dt);
     this.dashCd = Math.max(0, this.dashCd - dt);
     this.attackBuffer = Math.max(0, this.attackBuffer - dt);
     this.dashBuffer = Math.max(0, this.dashBuffer - dt);
@@ -1046,6 +1058,7 @@ export class YokaiGameEngine {
       ix /= len;
       iy /= len;
     }
+    this.moveDirY = iy;
 
     // Trigger anime dash with afterimages
     if (this.dashBuffer > 0 && this.dashCd <= 0 && this.dashTimer <= 0) {
@@ -1082,6 +1095,8 @@ export class YokaiGameEngine {
           maxLife: 0.24,
           tint: '#38bdf8',
           frame: 1,
+          sheetCol: Math.abs(this.dashDx) >= Math.abs(this.dashDy) * 0.55 ? 5 : this.dashDy < -0.5 ? 2 : 1,
+          sheetRow: Math.abs(this.dashDx) >= Math.abs(this.dashDy) * 0.55 ? 2 : this.dashDy < -0.5 ? 0 : 2,
         });
       }
     } else {
@@ -1166,6 +1181,11 @@ export class YokaiGameEngine {
     const baseCd = getWeaponCooldownAtLevel(weapon, wLevel);
     this.attackCooldown = Math.max(0.08, baseCd / this.pStats.attackSpeedMult);
     this.comboStep = (this.comboStep + 1) % 3;
+    this.attackAnimMax =
+      weapon.family === 'katana' ? 0.24 : weapon.family === 'yari' ? 0.21 : weapon.family === 'bell' ? 0.26 : 0.17;
+    this.attackAnimTimer = this.attackAnimMax;
+    this.attackSwingDir = this.comboStep % 2 === 0 ? 1 : -1;
+    this.lastAimAngle = angle;
     const totalCount = weapon.projectileCount + this.pStats.bonusProjectiles;
 
     this.pSquashX = 1.16;
@@ -2520,14 +2540,23 @@ export class YokaiGameEngine {
   }
 
   private renderAfterimages(ctx: CanvasRenderingContext2D) {
+    const sheet = this.atlas.playerSheet;
+    const useSheet = this.atlas.playerSheetLoaded && sheet;
     for (const a of this.afterimages) {
       const ratio = a.life / a.maxLife;
-      const sprite = this.atlas.playerFrames[a.frame];
       ctx.save();
-      ctx.globalAlpha = ratio * 0.5;
+      ctx.globalAlpha = ratio * 0.42;
       ctx.translate(a.x, a.y);
-      ctx.scale(a.facing * 2, 2);
-      ctx.drawImage(sprite, -12, -22);
+      if (useSheet) {
+        const drawW = 63;
+        const drawH = 72;
+        ctx.scale(a.facing, 1);
+        ctx.drawImage(sheet, a.sheetCol * 112, a.sheetRow * 128, 112, 128, -drawW / 2, -drawH + 10, drawW, drawH);
+      } else {
+        const sprite = this.atlas.playerFrames[a.frame];
+        ctx.scale(a.facing * 2, 2);
+        ctx.drawImage(sprite, -12, -22);
+      }
       ctx.restore();
     }
   }
@@ -2583,42 +2612,230 @@ export class YokaiGameEngine {
     for (let i = 0; i < drawList.length; i++) drawList[i].draw();
   }
 
+  private drawHeldWeapon(ctx: CanvasRenderingContext2D, weapon: WeaponDef, aimA: number, dead: boolean) {
+    if (dead) return;
+    const wSprite = this.atlas.getWeaponSprite(weapon);
+    const now = performance.now();
+    const bob = Math.sin(now * 0.0055) * 1.6;
+    const facingLeft = Math.cos(aimA) < 0;
+
+    // Weapon scale tuned per family so every detail (tsuba, wrap, hamon, kanji, tassel) is crisp & bold!
+    const baseScale =
+      weapon.family === 'yari'
+        ? 1.15
+        : weapon.family === 'katana'
+        ? 1.08
+        : weapon.family === 'bow'
+        ? 1.04
+        : weapon.family === 'bell'
+        ? 1.06
+        : weapon.family === 'ofuda'
+        ? 0.96
+        : 0.92;
+
+    // Dynamic attack animation kinematics
+    let renderAngle = aimA;
+    let thrustOffset = 0;
+    let swingExtraScale = 1;
+    let swingAlpha = 0;
+
+    if (this.attackAnimTimer > 0 && this.attackAnimMax > 0) {
+      const p = 1 - this.attackAnimTimer / this.attackAnimMax; // 0 -> 1
+      const easeOut = 1 - Math.pow(1 - p, 3);
+      renderAngle = this.lastAimAngle;
+      if (weapon.family === 'katana' || weapon.family === 'bell') {
+        const swingSpan = weapon.family === 'bell' ? 1.85 : 1.48;
+        const localSwing = (-swingSpan * 0.65 + easeOut * swingSpan * 1.35) * this.attackSwingDir;
+        renderAngle = this.lastAimAngle + (Math.cos(this.lastAimAngle) < 0 ? -localSwing : localSwing);
+        swingExtraScale = 1 + Math.sin(p * Math.PI) * 0.18;
+        swingAlpha = Math.sin(p * Math.PI);
+        thrustOffset = Math.sin(p * Math.PI) * 8;
+      } else if (weapon.family === 'yari') {
+        thrustOffset = Math.sin(p * Math.PI) * 26;
+        swingExtraScale = 1 + Math.sin(p * Math.PI) * 0.12;
+        swingAlpha = Math.sin(p * Math.PI);
+      } else {
+        // Bow / Ofuda / Shuriken crisp recoil pullback
+        thrustOffset = -Math.sin(p * Math.PI) * 9;
+        swingAlpha = Math.sin(p * Math.PI) * 0.7;
+      }
+    } else {
+      // Gentle idle rest pose tilted slightly along aim line
+      const restTilt = facingLeft ? -0.18 : 0.18;
+      renderAngle = aimA + restTilt;
+    }
+
+    const handX = (facingLeft ? -10 : 10) + Math.cos(renderAngle) * thrustOffset;
+    const handY = -14 + bob + Math.sin(renderAngle) * thrustOffset;
+
+    ctx.save();
+    ctx.translate(handX, handY);
+    ctx.rotate(renderAngle);
+    if (facingLeft) ctx.scale(1, -1);
+
+    const sc = baseScale * swingExtraScale;
+    ctx.scale(sc, sc);
+
+    // Subtle rarity aura behind held weapon (makes Epic/Legendary/Mythic weapons feel iconic)
+    const isHighTier =
+      weapon.rarity === 'epic' || weapon.rarity === 'legendary' || weapon.rarity === 'mythic' || swingAlpha > 0.1;
+    if (isHighTier) {
+      ctx.save();
+      ctx.globalAlpha = 0.22 + swingAlpha * 0.34;
+      ctx.fillStyle = weapon.trailColor;
+      ctx.beginPath();
+      ctx.ellipse(22, 0, 22, 8 + swingAlpha * 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Blade pivot is at (12, 16) in the 56x32 sprite canvas
+    ctx.drawImage(wSprite, -12, -16);
+
+    // Animated white slash glint flash across tip during active attack swing
+    if (swingAlpha > 0.25) {
+      ctx.save();
+      ctx.globalAlpha = swingAlpha * 0.85;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(28, -2, 16, 2);
+      ctx.restore();
+    }
+
+    ctx.restore();
+
+    // Subtle ambient sparkle particles from high-tier weapon blade tip
+    if (
+      this.phase === 'playing' &&
+      (weapon.rarity === 'rare' || weapon.rarity === 'epic' || weapon.rarity === 'legendary' || weapon.rarity === 'mythic')
+    ) {
+      this.weaponTipAccum += 1;
+      if (this.weaponTipAccum % 18 === 0) {
+        const tipDist = 34 * baseScale + thrustOffset;
+        const tx = this.px + (facingLeft ? -10 : 10) + Math.cos(renderAngle) * tipDist;
+        const ty = this.py - 14 + bob + Math.sin(renderAngle) * tipDist;
+        this.spawnParticle(
+          tx + (Math.random() - 0.5) * 8,
+          ty + (Math.random() - 0.5) * 8,
+          (Math.random() - 0.5) * 18,
+          -14 - Math.random() * 18,
+          2 + Math.random() * 1.5,
+          Math.random() > 0.45 ? weapon.trailColor : '#fef08a',
+          0.35 + Math.random() * 0.25,
+          'spark'
+        );
+      }
+    }
+  }
+
   private drawPlayer(ctx: CanvasRenderingContext2D) {
-    const moving = Math.hypot(this.pvx, this.pvy) > 15;
-    const frameIdx = moving ? (Math.floor(this.pAnimDist / 26) % 2 === 0 ? 1 : 2) : 0;
-    const sprite = this.atlas.playerFrames[frameIdx];
+    const speed = Math.hypot(this.pvx, this.pvy);
+    const moving = speed > 15;
+    const dead = this.defeatedLastBossDelay > 0;
+    const aimA = this.getAimAngle();
+    const activeWeapon = this.getActiveWeapon();
+    const weaponBehind = Math.sin(aimA) < -0.45 && this.attackAnimTimer <= 0;
 
     ctx.save();
     ctx.translate(Math.round(this.px), Math.round(this.py));
 
     // Ground contact shadow
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.44)';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.46)';
     ctx.beginPath();
-    ctx.ellipse(0, 5, 16, 7, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 5, dead ? 24 : 18, dead ? 9 : 7, 0, 0, Math.PI * 2);
     ctx.fill();
 
     // Blink softly during invulnerability
-    if (this.pInvuln > 0 && Math.floor(performance.now() / 60) % 2 === 0 && this.dashTimer <= 0) {
-      ctx.globalAlpha = 0.55;
+    if (this.pInvuln > 0 && Math.floor(performance.now() / 60) % 2 === 0 && this.dashTimer <= 0 && !dead) {
+      ctx.globalAlpha = 0.58;
     }
 
     // Diegetic ground aiming arc pointing toward attack direction
-    const aimA = this.getAimAngle();
-    ctx.save();
-    ctx.strokeStyle = 'rgba(253, 224, 71, 0.65)';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.arc(0, 2, 26, aimA - 0.36, aimA + 0.36);
-    ctx.stroke();
-    ctx.restore();
-
-    ctx.scale(this.pFacing * this.pSquashX * 2, this.pSquashY * 2);
-    ctx.drawImage(sprite, -12, -23);
-    if (this.pHitFlash > 0) {
-      ctx.globalAlpha = 0.6;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(-8, -20, 16, 22);
+    if (!dead) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(253, 224, 71, 0.65)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(0, 2, 27, aimA - 0.36, aimA + 0.36);
+      ctx.stroke();
+      ctx.restore();
     }
+
+    // Subtle impact halo glow when hurt
+    if (this.pHitFlash > 0 && !dead) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+      ctx.beginPath();
+      ctx.ellipse(0, -18, 22, 28, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    if (weaponBehind) {
+      this.drawHeldWeapon(ctx, activeWeapon, aimA, dead);
+    }
+
+    const sheet = this.atlas.playerSheet;
+    if (this.atlas.playerSheetLoaded && sheet) {
+      // Schoolgirl sprite sheet (8x4 grid, 112x128 cells):
+      // Row 0: (0) Front, (1) Right, (2) Back, (3) Left, (4..7) Idle 0..3
+      // Row 1: (0..3) Walk Front, (4..7) Walk Side (right)
+      // Row 2: (0..3) Run Front,  (4..7) Run Side (right)
+      // Row 3: (0) Action 0, (1) Action 1, (2) Hurt, (3) Die
+      let col = 4;
+      let row = 0;
+      let flipX = false;
+
+      if (dead) {
+        col = 3;
+        row = 3;
+      } else if (this.pHitFlash > 0) {
+        col = 2;
+        row = 3;
+        flipX = this.pFacing < 0;
+      } else if (this.attackAnimTimer > 0) {
+        col = this.comboStep % 2 === 0 ? 0 : 1;
+        row = 3;
+        flipX = this.pFacing < 0;
+      } else if (moving) {
+        const stride = Math.floor(this.pAnimDist / 24) % 4;
+        const movingUp = this.moveDirY < -0.45 && Math.abs(this.pvx) < Math.abs(this.pvy) * 0.9;
+        const movingHoriz = Math.abs(this.pvx) >= Math.abs(this.pvy) * 0.55;
+        if (movingUp) {
+          col = 2;
+          row = 0;
+        } else if (movingHoriz) {
+          col = 4 + stride;
+          row = speed > 140 || this.dashTimer > 0 ? 2 : 1;
+          flipX = this.pFacing < 0;
+        } else {
+          col = stride;
+          row = speed > 140 || this.dashTimer > 0 ? 2 : 1;
+        }
+      } else {
+        col = 4 + (Math.floor(performance.now() / 220) % 4);
+        row = 0;
+        flipX = this.pFacing < 0;
+      }
+
+      const drawW = 63;
+      const drawH = 72;
+      ctx.save();
+      ctx.scale((flipX ? -1 : 1) * this.pSquashX, this.pSquashY);
+      ctx.drawImage(sheet, col * 112, row * 128, 112, 128, -drawW / 2, -drawH + 10, drawW, drawH);
+      ctx.restore();
+    } else {
+      const frameIdx = moving ? (Math.floor(this.pAnimDist / 26) % 2 === 0 ? 1 : 2) : 0;
+      const sprite = this.atlas.playerFrames[frameIdx];
+      ctx.save();
+      ctx.scale(this.pFacing * this.pSquashX * 2, this.pSquashY * 2);
+      ctx.drawImage(sprite, -12, -23);
+      ctx.restore();
+    }
+
+    if (!weaponBehind) {
+      this.drawHeldWeapon(ctx, activeWeapon, aimA, dead);
+    }
+
     ctx.restore();
   }
 

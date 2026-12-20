@@ -150,8 +150,8 @@ export function ArmoryModal({
                     }`}
                   >
                     <div className="flex items-start gap-3">
-                      <div className="w-12 h-12 shrink-0 flex items-center justify-center bg-[#0b0e16] border border-white/15">
-                        <img src={icons[w.id]} alt={w.name} className="w-9 h-9 pixelated" />
+                      <div className="w-14 h-14 shrink-0 flex items-center justify-center bg-[#0b0e16] border border-[#d4a65a]/30">
+                        <img src={icons[w.id]} alt={w.name} className="w-12 h-12 pixelated" />
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-baseline justify-between gap-2">

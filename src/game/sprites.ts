@@ -357,13 +357,35 @@ function drawYokaiBody(
 
 export class SpriteAtlas {
   public playerFrames: HTMLCanvasElement[] = [];
+  public playerSheet: HTMLImageElement | null = null;
+  public playerSheetLoaded = false;
   public ghosts: Map<string, HTMLCanvasElement> = new Map();
   public bosses: Map<string, HTMLCanvasElement> = new Map();
   public props: Map<string, HTMLCanvasElement> = new Map();
+  public weaponSprites: Map<string, HTMLCanvasElement> = new Map();
 
   constructor() {
     this.playerFrames = [createPlayerSprite(0), createPlayerSprite(1), createPlayerSprite(2)];
+    this.loadPlayerSheet();
     this.bakeProps();
+  }
+
+  private loadPlayerSheet() {
+    if (typeof Image === 'undefined') return;
+    const img = new Image();
+    img.onload = () => {
+      this.playerSheet = img;
+      this.playerSheetLoaded = true;
+    };
+    img.src = '/assets/schoolgirl_sheet.png';
+  }
+
+  public getWeaponSprite(weapon: WeaponDef): HTMLCanvasElement {
+    const cached = this.weaponSprites.get(weapon.id);
+    if (cached) return cached;
+    const c = createDetailedWeaponCanvas(weapon);
+    this.weaponSprites.set(weapon.id, c);
+    return c;
   }
 
   public getGhostSprite(ghost: GhostDef): HTMLCanvasElement {
@@ -554,57 +576,279 @@ export class SpriteAtlas {
   }
 }
 
-export function drawWeaponIconDataUrl(weapon: WeaponDef): string {
-  const c = makeCanvas(32, 32);
+// High-detail pixel-art weapon canvas (56x32, grip pivot at x=12, y=16, pointing +X)
+// Unique geometry, hilt wraps, tsuba guards, tassels, hamon wave, runes & elemental details per weapon!
+export function createDetailedWeaponCanvas(weapon: WeaponDef): HTMLCanvasElement {
+  const c = makeCanvas(56, 32);
   const ctx = c.getContext('2d')!;
-  ctx.clearRect(0, 0, 32, 32);
-
-  ctx.save();
-  ctx.translate(16, 16);
-  ctx.rotate(-Math.PI / 4);
+  const tier = ((weapon.index - 1) % 5) + 1; // 1..5 within each family
 
   switch (weapon.family) {
-    case 'katana':
-      px(ctx, -2, -13, weapon.color, 3, 20);
-      px(ctx, -1, -13, '#ffffff', 1, 18);
-      px(ctx, -4, 6, '#fbbf24', 7, 2);
-      px(ctx, -2, 8, weapon.trailColor, 3, 6);
+    case 'katana': {
+      // Pommel (Kashira) + hanging crimson/colored sageo tassel
+      px(ctx, 2, 14, '#fbbf24', 2, 4);
+      px(ctx, 1, 18, weapon.trailColor, 2, 4);
+      px(ctx, 0, 22, weapon.color, 2, 3);
+      // Wrapped diamond Tsuka hilt
+      px(ctx, 4, 14, '#1e1b2e', 10, 4);
+      for (let x = 5; x < 13; x += 2) {
+        px(ctx, x, 14, weapon.trailColor, 1, 1);
+        px(ctx, x + 1, 17, weapon.trailColor, 1, 1);
+        px(ctx, x, 15, '#e2e8f0', 1, 2);
+      }
+      // Ornate Tsuba guard (evolves per tier!)
+      px(ctx, 14, 11, '#b45309', 3, 10);
+      px(ctx, 14, 12, '#fde047', 2, 8);
+      if (tier >= 3) {
+        px(ctx, 13, 9, '#fbbf24', 4, 2);
+        px(ctx, 13, 21, '#fbbf24', 4, 2);
+      }
+      if (tier >= 5) {
+        // Eclipse crescent spikes on Muramasa
+        px(ctx, 16, 8, '#f43f5e', 3, 3);
+        px(ctx, 16, 21, '#f43f5e', 3, 3);
+      }
+      // Brass Habaki collar
+      px(ctx, 17, 14, '#f59e0b', 3, 4);
+      // Long curved anime blade with subtle upward curve (sori) & gleaming white hamon edge!
+      const bladeLen = 26 + tier * 2;
+      for (let i = 0; i < bladeLen; i++) {
+        const bx = 20 + i;
+        const curve = Math.floor((i * i) / (bladeLen * 7.5));
+        const by = 14 - curve;
+        const taper = i > bladeLen - 5 ? 1 : 0;
+        // Steel spine (mune)
+        px(ctx, bx, by, '#334155', 1, 1);
+        // Weapon tinted mid-blade body
+        px(ctx, bx, by + 1, weapon.color, 1, Math.max(1, 2 - taper));
+        // Shimmering hamon wave along edge
+        const wave = (i % 4 === 0 || i % 4 === 1) ? '#ffffff' : weapon.trailColor;
+        if (i < bladeLen - 2) {
+          px(ctx, bx, by + Math.max(1, 3 - taper), wave, 1, 1);
+        }
+        // Subtle glow edge rune specks on tier 3+
+        if (tier >= 3 && i % 6 === 2 && i < bladeLen - 4) {
+          px(ctx, bx, by + 2, weapon.trailColor, 1, 1);
+        }
+      }
+      // Razor tip gleam
+      px(ctx, 20 + bladeLen - 1, 14 - Math.floor(((bladeLen - 1) ** 2) / (bladeLen * 7.5)), '#ffffff', 2, 1);
+      // Iconic sakura petals / flame sparks / lightning glint floating off high-tier katanas
+      if (weapon.index === 2) {
+        px(ctx, 30, 8, '#fda4af', 2, 2);
+        px(ctx, 41, 19, '#f43f5e', 2, 2);
+      } else if (weapon.index === 3) {
+        px(ctx, 28, 9, '#fef08a', 3, 1);
+        px(ctx, 30, 10, '#38bdf8', 2, 1);
+        px(ctx, 38, 18, '#fef08a', 3, 1);
+      } else if (weapon.index >= 4) {
+        px(ctx, 26, 9, weapon.trailColor, 2, 2);
+        px(ctx, 36, 7, weapon.color, 3, 1);
+        px(ctx, 44, 19, weapon.trailColor, 2, 2);
+      }
       break;
-    case 'ofuda':
-      ctx.rotate(Math.PI / 4);
-      px(ctx, -6, -9, weapon.color, 12, 18);
-      px(ctx, -4, -6, weapon.trailColor, 8, 2);
-      px(ctx, -1, -4, '#991b1b', 2, 9);
-      px(ctx, -3, 0, '#991b1b', 6, 2);
+    }
+    case 'ofuda': {
+      // Glowing spirit seal hand-fan of 1..3 layered paper talismans
+      const count = tier >= 4 ? 3 : tier >= 2 ? 2 : 1;
+      for (let k = count - 1; k >= 0; k--) {
+        const ox = 16 + k * 6;
+        const oy = 6 + (k === 1 ? -2 : k === 2 ? 2 : 0);
+        // Gold top wooden holder rod
+        px(ctx, ox, oy, '#b45309', 16, 2);
+        // Talisman parchment body
+        px(ctx, ox + 1, oy + 2, weapon.color, 14, 18);
+        // Vermilion sacred border
+        px(ctx, ox + 1, oy + 2, weapon.trailColor, 14, 1);
+        px(ctx, ox + 1, oy + 19, weapon.trailColor, 14, 1);
+        px(ctx, ox + 1, oy + 2, weapon.trailColor, 1, 18);
+        px(ctx, ox + 14, oy + 2, weapon.trailColor, 1, 18);
+        // Hand-painted kanji brush glyph inside
+        px(ctx, ox + 7, oy + 5, '#7f1d1d', 2, 12);
+        px(ctx, ox + 4, oy + 7, '#991b1b', 8, 2);
+        px(ctx, ox + 5, oy + 11, '#991b1b', 6, 2);
+        px(ctx, ox + 4, oy + 15, weapon.trailColor, 8, 1);
+        // Fluttering tail ribbon
+        px(ctx, ox + 3, oy + 20, weapon.trailColor, 2, 4);
+        px(ctx, ox + 11, oy + 20, '#fde047', 2, 3);
+      }
+      // Glowing sigil spark hovering in front
+      px(ctx, 40, 14, '#ffffff', 3, 3);
+      px(ctx, 39, 15, weapon.trailColor, 5, 1);
+      px(ctx, 41, 13, weapon.trailColor, 1, 5);
       break;
-    case 'shuriken':
-      px(ctx, -10, -2, weapon.color, 20, 4);
-      px(ctx, -2, -10, weapon.color, 4, 20);
-      px(ctx, -4, -4, weapon.trailColor, 8, 8);
-      px(ctx, -2, -2, '#0f172a', 4, 4);
+    }
+    case 'shuriken': {
+      if (weapon.index === 11 || weapon.index === 14) {
+        // Ornate shinobi Kunai with wrapped handle, ring pommel & crimson ribbon!
+        px(ctx, 4, 13, '#fbbf24', 5, 6);
+        px(ctx, 5, 14, '#0f172a', 3, 4);
+        px(ctx, 2, 19, weapon.trailColor, 3, 5);
+        px(ctx, 9, 14, '#1e293b', 9, 4);
+        for (let x = 10; x < 17; x += 2) px(ctx, x, 14, weapon.trailColor, 1, 4);
+        px(ctx, 18, 13, '#fbbf24', 2, 6);
+        // Diamond double-edged kunai blade
+        px(ctx, 20, 11, weapon.color, 6, 10);
+        px(ctx, 26, 12, weapon.color, 6, 8);
+        px(ctx, 32, 13, weapon.color, 6, 6);
+        px(ctx, 38, 14, weapon.color, 6, 4);
+        px(ctx, 44, 15, '#ffffff', 4, 2);
+        // Razor ridge highlight
+        px(ctx, 21, 15, '#ffffff', 22, 1);
+        px(ctx, 21, 16, weapon.trailColor, 18, 2);
+      } else {
+        // Multi-blade Fuuma Shuriken / Chakram held at center grip
+        const cx = 26;
+        const cy = 16;
+        const outerR = tier >= 5 ? 12 : 10;
+        // Cardinal beveled blades
+        px(ctx, cx - outerR, cy - 2, weapon.color, outerR * 2, 4);
+        px(ctx, cx - 2, cy - outerR, weapon.color, 4, outerR * 2);
+        px(ctx, cx - outerR + 1, cy - 1, '#ffffff', outerR * 2 - 2, 1);
+        px(ctx, cx - 1, cy - outerR + 1, '#ffffff', 1, outerR * 2 - 2);
+        // Diagonal secondary star teeth for higher tiers
+        if (tier >= 3) {
+          px(ctx, cx - 8, cy - 8, weapon.trailColor, 16, 2);
+          px(ctx, cx - 8, cy + 6, weapon.trailColor, 16, 2);
+          px(ctx, cx - 8, cy - 8, weapon.trailColor, 2, 16);
+          px(ctx, cx + 6, cy - 8, weapon.trailColor, 2, 16);
+        }
+        // Central gold rimmed socket
+        px(ctx, cx - 4, cy - 4, '#fbbf24', 8, 8);
+        px(ctx, cx - 2, cy - 2, '#0f172a', 4, 4);
+        px(ctx, cx - 1, cy - 1, weapon.trailColor, 2, 2);
+      }
       break;
-    case 'yari':
-      px(ctx, -1, -4, '#78350f', 2, 18);
-      px(ctx, -3, -13, weapon.color, 6, 10);
-      px(ctx, -1, -15, '#ffffff', 2, 8);
-      px(ctx, -4, -4, weapon.trailColor, 8, 2);
+    }
+    case 'yari': {
+      // Long lacquered shaft with brass ferrules
+      px(ctx, 1, 15, '#fbbf24', 3, 3); // butt cap
+      px(ctx, 4, 15, '#451a03', 28, 3);
+      px(ctx, 5, 15, '#78350f', 26, 1);
+      // Decorative gold wrapping bands
+      px(ctx, 11, 14, '#fbbf24', 2, 5);
+      px(ctx, 21, 14, '#fbbf24', 2, 5);
+      // Crossguard & billowing crimson horsehair tassel
+      px(ctx, 30, 12, '#fde047', 3, 9);
+      px(ctx, 28, 19, weapon.trailColor, 4, 6);
+      px(ctx, 27, 23, weapon.color, 3, 4);
+      // Ornate Naginata curved blade OR Spearhead Lance depending on tier
+      if (tier === 2 || tier === 3) {
+        // Sweeping Naginata halberd head
+        px(ctx, 33, 12, weapon.color, 15, 5);
+        px(ctx, 38, 10, weapon.color, 12, 4);
+        px(ctx, 46, 9, '#ffffff', 6, 3);
+        px(ctx, 34, 15, weapon.trailColor, 14, 2);
+      } else {
+        // Twin-pronged / grand spearhead lance
+        px(ctx, 33, 11, weapon.trailColor, 5, 11);
+        px(ctx, 33, 13, weapon.color, 14, 7);
+        px(ctx, 42, 14, weapon.color, 8, 5);
+        px(ctx, 48, 15, '#ffffff', 6, 3);
+        px(ctx, 34, 16, '#ffffff', 16, 1);
+        if (tier >= 4) {
+          px(ctx, 34, 8, '#fde047', 6, 3);
+          px(ctx, 34, 22, '#fde047', 6, 3);
+        }
+      }
       break;
-    case 'bow':
-      ctx.rotate(Math.PI / 8);
-      px(ctx, -4, -12, '#78350f', 2, 24);
-      px(ctx, -1, -10, weapon.color, 2, 20);
-      px(ctx, 2, -6, weapon.trailColor, 2, 12);
-      px(ctx, -8, -1, '#fef08a', 18, 2);
+    }
+    case 'bow': {
+      if (weapon.index === 23 || weapon.index === 25) {
+        // Heavy ornate Spirit Cannon / Sora Railgun!
+        px(ctx, 6, 14, '#451a03', 10, 6);
+        px(ctx, 14, 11, '#1e293b', 28, 10);
+        px(ctx, 16, 12, '#334155', 24, 3);
+        px(ctx, 18, 14, weapon.trailColor, 20, 4);
+        px(ctx, 22, 15, '#ffffff', 14, 2);
+        // Gold barrel rings & glowing muzzle
+        px(ctx, 20, 10, '#fbbf24', 3, 12);
+        px(ctx, 32, 10, '#fbbf24', 3, 12);
+        px(ctx, 41, 10, weapon.color, 4, 12);
+        px(ctx, 45, 13, '#ffffff', 5, 6);
+        if (weapon.index === 25) {
+          // Floating rail wings
+          px(ctx, 24, 6, '#38bdf8', 18, 2);
+          px(ctx, 24, 24, '#38bdf8', 18, 2);
+        }
+      } else {
+        // Graceful asymmetrical Japanese Yumi bow + glowing arrow nocked!
+        px(ctx, 18, 3, '#fbbf24', 3, 3);
+        px(ctx, 20, 6, '#78350f', 3, 5);
+        px(ctx, 22, 11, weapon.color, 3, 10);
+        px(ctx, 20, 21, '#78350f', 3, 5);
+        px(ctx, 18, 26, '#fbbf24', 3, 3);
+        // Taut glowing spirit bowstring
+        px(ctx, 17, 5, '#e2e8f0', 1, 22);
+        // Gold grip wrapping
+        px(ctx, 21, 14, weapon.trailColor, 4, 4);
+        // Nocked glowing spirit arrow pointing forward
+        px(ctx, 15, 15, '#ffffff', 26, 2);
+        px(ctx, 13, 13, weapon.trailColor, 5, 6); // fletching
+        px(ctx, 39, 13, weapon.color, 6, 6); // crystal arrowhead
+        px(ctx, 44, 14, '#ffffff', 4, 4);
+      }
       break;
-    case 'bell':
-      ctx.rotate(Math.PI / 4);
-      px(ctx, -6, -6, weapon.color, 12, 11);
-      px(ctx, -8, 4, weapon.trailColor, 16, 3);
-      px(ctx, -3, -9, '#fbbf24', 6, 3);
-      px(ctx, -2, 6, '#fde047', 4, 4);
+    }
+    case 'bell': {
+      if (weapon.index === 27) {
+        // Painted Japanese Folding War Fan (Kaze-Tessen)
+        px(ctx, 10, 14, '#78350f', 8, 4);
+        px(ctx, 18, 9, weapon.color, 18, 14);
+        px(ctx, 22, 6, weapon.trailColor, 14, 20);
+        px(ctx, 28, 8, '#ffffff', 2, 16);
+        px(ctx, 20, 15, '#fbbf24', 16, 2);
+        px(ctx, 34, 12, '#fde047', 4, 8);
+      } else if (weapon.index === 28) {
+        // Massive Soul-Reaper Scythe (Kuro-Scythe)
+        px(ctx, 4, 15, '#1e1b2e', 34, 3);
+        px(ctx, 16, 14, '#fbbf24', 2, 5);
+        px(ctx, 34, 6, weapon.trailColor, 6, 18);
+        px(ctx, 26, 4, weapon.color, 18, 5);
+        px(ctx, 18, 7, weapon.color, 12, 4);
+        px(ctx, 16, 10, '#ffffff', 8, 2);
+        px(ctx, 38, 18, weapon.trailColor, 5, 8);
+      } else if (weapon.index === 30) {
+        // Mythic Tsukuyomi Moon Ring Halo Blade
+        ctx.strokeStyle = weapon.trailColor;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(28, 16, 11, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(28, 16, 11, -Math.PI * 0.6, Math.PI * 0.6);
+        ctx.stroke();
+        px(ctx, 10, 14, '#fbbf24', 8, 4);
+        px(ctx, 26, 14, weapon.color, 4, 4);
+      } else {
+        // Ornate Sacred Shinto Suzu Bell / Raijin Taiko Drum
+        px(ctx, 6, 14, '#78350f', 12, 4);
+        px(ctx, 8, 18, '#e11d48', 6, 5); // braided shimenawa rope
+        px(ctx, 18, 9, weapon.trailColor, 16, 14);
+        px(ctx, 20, 10, weapon.color, 12, 12);
+        px(ctx, 22, 12, '#ffffff', 4, 5); // glossy bell highlight
+        px(ctx, 26, 11, '#0f172a', 2, 10); // sound slit
+        px(ctx, 34, 13, '#fbbf24', 3, 6); // crown ring
+      }
       break;
+    }
   }
-  ctx.restore();
+
   applyOutline(c, '#090b12');
+  return c;
+}
+
+export function drawWeaponIconDataUrl(weapon: WeaponDef): string {
+  const src = createDetailedWeaponCanvas(weapon);
+  const c = makeCanvas(48, 48);
+  const ctx = c.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
+  ctx.save();
+  ctx.translate(24, 24);
+  ctx.rotate(-Math.PI / 4);
+  ctx.drawImage(src, -26, -15, 52, 30);
+  ctx.restore();
   return c.toDataURL();
 }

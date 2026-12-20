@@ -307,7 +307,7 @@ export function Hud({
               <img
                 src={weaponIcons[id]}
                 alt={w.name}
-                className="w-7 h-7 sm:w-8 sm:h-8 pixelated pointer-events-none"
+                className="w-9 h-9 sm:w-10 sm:h-10 pixelated pointer-events-none"
               />
             </button>
           );
