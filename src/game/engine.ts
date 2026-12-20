@@ -22,6 +22,15 @@ import {
   pickGhostPoolForTier,
   unlockWeaponInSave,
 } from './rules';
+import {
+  computeOrbitSlot,
+  drawCelestialRibbons,
+  drawRisingAuraWisps,
+  drawSakugaEffect,
+  getSakugaProfile,
+  renderImpactFrame,
+  type SakugaFxStyle,
+} from './sakuga';
 import { SpriteAtlas } from './sprites';
 import type {
   BiomeId,
@@ -108,8 +117,38 @@ interface SlashVfx {
   maxLife: number;
   color: string;
   trailColor: string;
-  kind: 'crescent' | 'thrust' | 'ring';
+  kind: 'crescent' | 'thrust' | 'ring' | 'x_cleave' | 'mandala_burst' | 'sakuga';
+  intensity?: number;
+  fxStyle?: SakugaFxStyle;
+  secondaryColor?: string;
 }
+
+interface GroundMark {
+  x: number;
+  y: number;
+  angle: number;
+  radius: number;
+  color: string;
+  life: number;
+  maxLife: number;
+  kind: 'fissure' | 'scorch';
+}
+
+interface PsychicBladeState {
+  x: number;
+  y: number;
+  angle: number;
+  scale: number;
+  trail: Array<{ x: number; y: number }>;
+}
+
+const RARITY_RANK: Record<WeaponDef['rarity'], number> = {
+  common: 1,
+  rare: 2,
+  epic: 3,
+  legendary: 4,
+  mythic: 5,
+};
 
 interface TelegraphVfx {
   x: number;
@@ -206,6 +245,12 @@ export class YokaiGameEngine {
   private screenFlash = 0;
   private screenFlashColor = '#ffffff';
   private speedLinesTimer = 0;
+  private impactFrameTimer = 0;
+  private impactFrameMax = 0.06;
+  private impactFrameX = WORLD_CENTER_X;
+  private impactFrameY = WORLD_CENTER_Y;
+  private impactFrameAccent = '#fde047';
+  private groundMarks: GroundMark[] = [];
   private hudEmitTimer = 0;
   private resizeObserver: ResizeObserver | null = null;
   private viewW = 1280;
@@ -245,6 +290,10 @@ export class YokaiGameEngine {
   private afterimageAccum = 0;
   private attackBuffer = 0;
   private dashBuffer = 0;
+  private psychicBlades: PsychicBladeState[] = [];
+  private psychicLagX = 0;
+  private psychicLagY = 0;
+  private psychicTime = 0;
 
   // Run metrics
   private kills = 0;
@@ -429,6 +478,9 @@ export class YokaiGameEngine {
     this.attackAnimTimer = 0;
     this.attackSwingDir = 1;
     this.moveDirY = 0;
+    this.psychicBlades = [];
+    this.psychicLagX = 0;
+    this.psychicLagY = 0;
     this.kills = 0;
     this.runCoins = 0;
     this.score = 0;
@@ -618,14 +670,55 @@ export class YokaiGameEngine {
     this.pSpirit = 0;
     soundEngine.ultimate();
     this.speedLinesTimer = 0.72;
+    this.impactFrameMax = 0.085;
+    this.impactFrameTimer = this.impactFrameMax;
+    this.impactFrameX = this.px;
+    this.impactFrameY = this.py;
+    this.impactFrameAccent = '#f43f5e';
     this.screenFlash = 0.55;
     this.screenFlashColor = '#fda4af';
     this.trauma = Math.min(1, this.trauma + 0.85);
-    this.hitstop = 0.06;
+    this.hitstop = 0.075;
     this.pInvuln = Math.max(this.pInvuln, 1.0);
     this.showBanner('Tsukuyomi Cleave!', 'Tebasan Bulan Merah', 1.4);
+    this.groundMarks.push({
+      x: this.px,
+      y: this.py + 4,
+      angle: 0,
+      radius: 175,
+      color: '#f43f5e',
+      life: 2.8,
+      maxLife: 2.8,
+      kind: 'scorch',
+    });
 
-    // 10 sweeping anime crescent slashes radiating from hunter
+    // Colossal Donghua sword storm + central celestial mandala burst
+    this.slashes.push({
+      x: this.px,
+      y: this.py,
+      angle: 0,
+      arc: Math.PI * 2,
+      radius: 300,
+      life: 0.56,
+      maxLife: 0.56,
+      color: '#fde047',
+      trailColor: '#e11d48',
+      kind: 'mandala_burst',
+      intensity: 5,
+    });
+    this.slashes.push({
+      x: this.px,
+      y: this.py,
+      angle: Math.PI * 0.25,
+      arc: Math.PI * 2,
+      radius: 260,
+      life: 0.36,
+      maxLife: 0.36,
+      color: '#ffffff',
+      trailColor: '#f43f5e',
+      kind: 'x_cleave',
+      intensity: 5,
+    });
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2;
       this.slashes.push({
@@ -639,6 +732,7 @@ export class YokaiGameEngine {
         color: i % 2 === 0 ? '#fde047' : '#fb7185',
         trailColor: '#e11d48',
         kind: 'crescent',
+        intensity: 5,
       });
     }
 
@@ -933,6 +1027,11 @@ export class YokaiGameEngine {
     this.trauma = Math.max(0, this.trauma - dt * 2.1);
     this.screenFlash = Math.max(0, this.screenFlash - dt * 2.8);
     this.speedLinesTimer = Math.max(0, this.speedLinesTimer - dt);
+    this.impactFrameTimer = Math.max(0, this.impactFrameTimer - dt);
+    for (let i = this.groundMarks.length - 1; i >= 0; i--) {
+      this.groundMarks[i].life -= dt;
+      if (this.groundMarks[i].life <= 0) this.groundMarks.splice(i, 1);
+    }
     if (this.bannerTimer > 0) {
       this.bannerTimer -= dt;
       if (this.bannerTimer <= 0) {
@@ -1018,6 +1117,7 @@ export class YokaiGameEngine {
     }
 
     this.updatePlayer(dt);
+    this.updatePsychicWeapons(dt);
     this.updateSpawning(dt);
     this.updateEnemies(dt);
     this.updateProjectiles(dt);
@@ -1179,46 +1279,199 @@ export class YokaiGameEngine {
     const weapon = this.getActiveWeapon();
     const wLevel = this.save.weaponLevels[weapon.id] ?? 1;
     const baseCd = getWeaponCooldownAtLevel(weapon, wLevel);
+    const rank = RARITY_RANK[weapon.rarity]; // 1 (common) .. 5 (mythic)
     this.attackCooldown = Math.max(0.08, baseCd / this.pStats.attackSpeedMult);
     this.comboStep = (this.comboStep + 1) % 3;
+    const isFinisher = this.comboStep === 2;
     this.attackAnimMax =
-      weapon.family === 'katana' ? 0.24 : weapon.family === 'yari' ? 0.21 : weapon.family === 'bell' ? 0.26 : 0.17;
+      weapon.family === 'katana'
+        ? 0.25 + rank * 0.015
+        : weapon.family === 'yari'
+        ? 0.22 + rank * 0.015
+        : weapon.family === 'bell'
+        ? 0.28 + rank * 0.016
+        : 0.19 + rank * 0.012;
     this.attackAnimTimer = this.attackAnimMax;
     this.attackSwingDir = this.comboStep % 2 === 0 ? 1 : -1;
     this.lastAimAngle = angle;
     const totalCount = weapon.projectileCount + this.pStats.bonusProjectiles;
 
-    this.pSquashX = 1.16;
-    this.pSquashY = 0.88;
+    this.pSquashX = 1.12 + rank * 0.018;
+    this.pSquashY = 0.9 - rank * 0.012;
 
-    const pitchVar = 0.92 + Math.random() * 0.16;
+    const pitchVar = 0.9 + Math.random() * 0.18;
+
+    const profile = getSakugaProfile(weapon);
+
+    // Dramatic Donghua camera punch, anime speed-lines & Ufotable impact frames on brutal strikes!
+    if (rank >= 4 && isFinisher) {
+      this.speedLinesTimer = Math.max(this.speedLinesTimer, rank === 5 ? 0.28 : 0.16);
+      this.trauma = Math.min(1, this.trauma + (rank === 5 ? 0.45 : 0.25));
+      this.hitstop = Math.max(this.hitstop, rank === 5 ? 0.036 : 0.02);
+      if (profile.hasImpactFrame) {
+        this.impactFrameMax = rank === 5 ? 0.07 : 0.048;
+        this.impactFrameTimer = this.impactFrameMax;
+        this.impactFrameX = this.px + Math.cos(angle) * 56;
+        this.impactFrameY = this.py + Math.sin(angle) * 56 - 10;
+        this.impactFrameAccent = weapon.trailColor;
+      }
+      if (rank === 5) {
+        this.screenFlash = Math.max(this.screenFlash, 0.24);
+        this.screenFlashColor = weapon.trailColor;
+      }
+    } else if (rank === 3 && isFinisher) {
+      this.trauma = Math.min(1, this.trauma + 0.14);
+    }
 
     if (weapon.family === 'katana' || weapon.family === 'yari' || weapon.family === 'bell') {
       soundEngine.slash(pitchVar);
-      const isFinisher = this.comboStep === 2;
-      const reach = weapon.range * (isFinisher ? 1.15 : 1.0);
+      const reach = weapon.range * (isFinisher ? 1.18 + rank * 0.04 : 1.0 + rank * 0.02);
       const arc =
         weapon.family === 'bell'
           ? Math.PI * 2
           : weapon.family === 'yari'
-          ? Math.PI * 0.45
-          : Math.PI * (isFinisher ? 1.25 : 0.92);
+          ? Math.PI * (0.45 + rank * 0.04)
+          : Math.PI * (isFinisher ? 1.32 + rank * 0.06 : 0.96 + rank * 0.04);
 
+      // Etch lingering floor slash fissure / scorch circle for tactile battle aftermath!
+      if (isFinisher || rank >= 4) {
+        this.groundMarks.push({
+          x: this.px + Math.cos(angle) * (weapon.family === 'bell' ? 0 : reach * 0.45),
+          y: this.py + Math.sin(angle) * (weapon.family === 'bell' ? 0 : reach * 0.45) + 4,
+          angle,
+          radius: reach * (weapon.family === 'bell' ? 0.85 : 0.72),
+          color: weapon.trailColor,
+          life: 1.8 + rank * 0.35,
+          maxLife: 1.8 + rank * 0.35,
+          kind: weapon.family === 'bell' || rank >= 4 ? 'scorch' : 'fissure',
+        });
+        if (this.groundMarks.length > 26) this.groundMarks.shift();
+      }
+
+      // Bespoke per-weapon SAKUGA signature strike VFX (all 30 weapons look truly distinct!)
+      this.slashes.push({
+        x: this.px + Math.cos(angle) * (weapon.family === 'bell' ? 0 : 14),
+        y: this.py + Math.sin(angle) * (weapon.family === 'bell' ? 0 : 14) - 8,
+        angle,
+        arc,
+        radius: reach * (weapon.family === 'yari' ? 1.08 : 1.02),
+        life: (weapon.family === 'bell' ? 0.36 : 0.28) + rank * 0.03,
+        maxLife: (weapon.family === 'bell' ? 0.36 : 0.28) + rank * 0.03,
+        color: weapon.trailColor,
+        trailColor: weapon.trailColor,
+        secondaryColor: profile.secondaryColor,
+        kind: 'sakuga',
+        fxStyle: profile.fxStyle,
+        intensity: rank,
+      });
+
+      // Primary telekinetic weapon strikes (staggered phantoms multiply with rarity!)
       for (let i = 0; i < totalCount; i++) {
         const offsetAngle =
           totalCount === 1 ? 0 : (i - (totalCount - 1) / 2) * (weapon.family === 'yari' ? 0.22 : 0.45);
         const a = angle + offsetAngle;
         this.slashes.push({
-          x: this.px,
-          y: this.py,
+          x: this.px + Math.cos(a) * (weapon.family === 'bell' ? 0 : 12),
+          y: this.py + Math.sin(a) * (weapon.family === 'bell' ? 0 : 12) - 8,
           angle: a,
           arc,
           radius: reach,
-          life: weapon.family === 'bell' ? 0.28 : 0.2,
-          maxLife: weapon.family === 'bell' ? 0.28 : 0.2,
+          life: (weapon.family === 'bell' ? 0.3 : 0.22) + rank * 0.025,
+          maxLife: (weapon.family === 'bell' ? 0.3 : 0.22) + rank * 0.025,
           color: weapon.color,
           trailColor: weapon.trailColor,
           kind: weapon.family === 'bell' ? 'ring' : weapon.family === 'yari' ? 'thrust' : 'crescent',
+          intensity: rank,
+        });
+      }
+
+      // Rare+: secondary phantom echo slash!
+      if (rank >= 2) {
+        this.slashes.push({
+          x: this.px + Math.cos(angle) * 20,
+          y: this.py + Math.sin(angle) * 20 - 8,
+          angle: angle + (this.attackSwingDir * 0.35),
+          arc: arc * 0.9,
+          radius: reach * 0.88,
+          life: 0.2 + rank * 0.02,
+          maxLife: 0.2 + rank * 0.02,
+          color: '#ffffff',
+          trailColor: weapon.color,
+          kind: weapon.family === 'bell' ? 'mandala_burst' : weapon.family === 'yari' ? 'thrust' : 'crescent',
+          intensity: rank,
+        });
+      }
+
+      // Epic+: brutal cross-cleave impact flash at strike focal point!
+      if (rank >= 3 && (isFinisher || rank >= 4)) {
+        const fx = this.px + Math.cos(angle) * (reach * 0.62);
+        const fy = this.py + Math.sin(angle) * (reach * 0.62) - 8;
+        this.slashes.push({
+          x: fx,
+          y: fy,
+          angle: angle + Math.PI * 0.15 * this.attackSwingDir,
+          arc: Math.PI * 2,
+          radius: reach * (0.48 + rank * 0.08),
+          life: 0.24 + rank * 0.025,
+          maxLife: 0.24 + rank * 0.025,
+          color: weapon.color,
+          trailColor: weapon.trailColor,
+          kind: 'x_cleave',
+          intensity: rank,
+        });
+      }
+
+      // Legendary / Mythic: colossal expanding Bagua mandala shockwave & echoing blade storm!
+      if (rank >= 4) {
+        const mx = this.px + Math.cos(angle) * (weapon.family === 'bell' ? 0 : reach * 0.35);
+        const my = this.py + Math.sin(angle) * (weapon.family === 'bell' ? 0 : reach * 0.35) - 4;
+        this.slashes.push({
+          x: mx,
+          y: my,
+          angle: angle,
+          arc: Math.PI * 2,
+          radius: reach * (rank === 5 ? 1.18 : 0.92),
+          life: rank === 5 ? 0.44 : 0.34,
+          maxLife: rank === 5 ? 0.44 : 0.34,
+          color: weapon.color,
+          trailColor: weapon.trailColor,
+          kind: 'mandala_burst',
+          intensity: rank,
+        });
+        // Extra sweeping phantom blade arcs framing the strike like Donghua sword domain!
+        const extra = rank === 5 ? 2 : 1;
+        for (let k = 0; k < extra; k++) {
+          const sa = angle + (k === 0 ? -1 : 1) * (weapon.family === 'yari' ? 0.24 : 0.68);
+          this.slashes.push({
+            x: this.px + Math.cos(sa) * 18,
+            y: this.py + Math.sin(sa) * 18 - 8,
+            angle: sa,
+            arc: Math.PI * (weapon.family === 'yari' ? 0.35 : 0.85),
+            radius: reach * (1.06 + k * 0.1),
+            life: 0.28 + k * 0.05,
+            maxLife: 0.28 + k * 0.05,
+            color: k % 2 === 0 ? '#fef08a' : weapon.color,
+            trailColor: weapon.trailColor,
+            kind: weapon.family === 'yari' ? 'thrust' : weapon.family === 'bell' ? 'ring' : 'crescent',
+            intensity: rank,
+          });
+        }
+      }
+
+      // Common finisher: crisp spirit ripple ring so even starter weapons feel super satisfying!
+      if (rank === 1 && isFinisher) {
+        this.slashes.push({
+          x: this.px + Math.cos(angle) * (reach * 0.45),
+          y: this.py + Math.sin(angle) * (reach * 0.45) - 6,
+          angle,
+          arc: Math.PI * 2,
+          radius: reach * 0.56,
+          life: 0.24,
+          maxLife: 0.24,
+          color: '#ffffff',
+          trailColor: weapon.trailColor,
+          kind: 'ring',
+          intensity: 2,
         });
       }
 
@@ -1247,19 +1500,63 @@ export class YokaiGameEngine {
         this.damageEnemy(e, finalDmg, isCrit, dx, dy, weapon.knockback, weapon);
       }
 
-      // Subtle forward anime lunge step on katana combo
+      // Spark/petal burst radiating along strike arc
+      const burstCount = 5 + rank * 3;
+      this.spawnBurst(
+        this.px + Math.cos(angle) * (reach * 0.55),
+        this.py + Math.sin(angle) * (reach * 0.55) - 8,
+        weapon.trailColor,
+        burstCount,
+        weapon.id === 'wpn_02' ? 'petal' : rank >= 4 ? 'ember' : 'spark'
+      );
+
+      // Subtle graceful floating forward step on melee finisher
       if (weapon.family === 'katana' && this.dashTimer <= 0) {
-        this.px += Math.cos(angle) * (isFinisher ? 10 : 5);
-        this.py += Math.sin(angle) * (isFinisher ? 10 : 5);
+        this.px += Math.cos(angle) * (isFinisher ? 8 : 4);
+        this.py += Math.sin(angle) * (isFinisher ? 8 : 4);
       }
       return;
     }
 
-    // Ranged families: ofuda, shuriken, bow
+    // Ranged families (ofuda, shuriken, bow): launched telekinetically from floating halo array!
     soundEngine.shoot(pitchVar);
     const spreadTotal = Math.min(0.95, 0.14 * (totalCount - 1));
     const shape: ProjectileEntity['shape'] =
       weapon.family === 'ofuda' ? 'ofuda' : weapon.family === 'shuriken' ? 'shuriken' : 'arrow';
+
+    // Psychic casting rune ring + bespoke SAKUGA launch effect for ALL ranged weapons!
+    const castX = this.px + Math.cos(angle) * 26;
+    const castY = this.py + Math.sin(angle) * 26 - 14;
+    this.slashes.push({
+      x: castX,
+      y: castY,
+      angle,
+      arc: Math.PI * 2,
+      radius: weapon.id === 'wpn_25' ? 320 : 34 + rank * 16,
+      life: 0.26 + rank * 0.035,
+      maxLife: 0.26 + rank * 0.035,
+      color: weapon.trailColor,
+      trailColor: weapon.trailColor,
+      secondaryColor: profile.secondaryColor,
+      kind: 'sakuga',
+      fxStyle: profile.fxStyle,
+      intensity: rank,
+    });
+    if (rank >= 4) {
+      this.slashes.push({
+        x: castX,
+        y: castY,
+        angle,
+        arc: Math.PI * 0.85,
+        radius: 58 + rank * 14,
+        life: 0.24,
+        maxLife: 0.24,
+        color: '#ffffff',
+        trailColor: weapon.trailColor,
+        kind: 'x_cleave',
+        intensity: rank,
+      });
+    }
 
     for (let i = 0; i < totalCount; i++) {
       const offset = totalCount === 1 ? 0 : -spreadTotal / 2 + (i / (totalCount - 1)) * spreadTotal;
@@ -1274,11 +1571,11 @@ export class YokaiGameEngine {
       this.projectiles.push({
         active: true,
         fromPlayer: true,
-        x: this.px + Math.cos(a) * 16,
-        y: this.py + Math.sin(a) * 16,
+        x: this.px + Math.cos(a) * 24,
+        y: this.py + Math.sin(a) * 24 - 10,
         vx: Math.cos(a) * weapon.projectileSpeed,
         vy: Math.sin(a) * weapon.projectileSpeed,
-        radius: weapon.family === 'bow' ? 8 : 9,
+        radius: weapon.family === 'bow' ? 8 + rank * 0.6 : 9 + rank * 0.5,
         damage,
         isCrit,
         life: weapon.range / Math.max(180, weapon.projectileSpeed),
@@ -1293,7 +1590,7 @@ export class YokaiGameEngine {
         shape,
       });
     }
-    this.spawnBurst(this.px + Math.cos(angle) * 18, this.py + Math.sin(angle) * 18, weapon.trailColor, 5, 'spark');
+    this.spawnBurst(castX, castY, weapon.trailColor, 5 + rank * 3, rank >= 4 ? 'ember' : 'spark');
   }
 
   private damageEnemy(
@@ -2342,6 +2639,14 @@ export class YokaiGameEngine {
       ctx.globalAlpha = 1;
     }
 
+    // Ufotable / One-Piece Style High-Contrast Anime IMPACT FRAME on Mythic/Legendary finishers & Ultimate!
+    if (this.impactFrameTimer > 0 && this.impactFrameMax > 0) {
+      const progress = this.impactFrameTimer / this.impactFrameMax;
+      const sx = this.impactFrameX - left;
+      const sy = this.impactFrameY - top;
+      renderImpactFrame(ctx, this.viewW, this.viewH, sx, sy, this.impactFrameAccent, progress);
+    }
+
     // Low-HP crimson peripheral danger pulse
     if (this.phase === 'playing' && this.pHp / this.pStats.maxHp < 0.3) {
       const pulse = 0.22 + Math.sin(performance.now() * 0.008) * 0.08;
@@ -2481,6 +2786,44 @@ export class YokaiGameEngine {
         ctx.restore();
       }
     }
+
+    // Lingering sakuga battle marks on courtyard floor (slash fissures & scorched runes)
+    for (let i = 0; i < this.groundMarks.length; i++) {
+      const m = this.groundMarks[i];
+      if (m.x < left - 180 || m.x > left + this.viewW + 180 || m.y < top - 180 || m.y > top + this.viewH + 180) {
+        continue;
+      }
+      const alpha = Math.max(0, Math.min(1, m.life / m.maxLife));
+      ctx.save();
+      ctx.translate(m.x, m.y);
+      ctx.rotate(m.angle);
+      if (m.kind === 'scorch') {
+        ctx.scale(1, 0.5);
+        ctx.globalAlpha = alpha * 0.34;
+        ctx.strokeStyle = m.color;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(0, 0, m.radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = alpha * 0.16;
+        ctx.fillStyle = m.color;
+        ctx.beginPath();
+        ctx.arc(0, 0, m.radius * 0.86, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.globalAlpha = alpha * 0.5;
+        ctx.strokeStyle = '#090b12';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(-m.radius * 0.55, 0);
+        ctx.lineTo(m.radius * 0.55, 0);
+        ctx.stroke();
+        ctx.strokeStyle = m.color;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
   }
 
   private renderTelegraphs(ctx: CanvasRenderingContext2D) {
@@ -2612,118 +2955,343 @@ export class YokaiGameEngine {
     for (let i = 0; i < drawList.length; i++) drawList[i].draw();
   }
 
-  private drawHeldWeapon(ctx: CanvasRenderingContext2D, weapon: WeaponDef, aimA: number, dead: boolean) {
-    if (dead) return;
-    const wSprite = this.atlas.getWeaponSprite(weapon);
-    const now = performance.now();
-    const bob = Math.sin(now * 0.0055) * 1.6;
-    const facingLeft = Math.cos(aimA) < 0;
+  // Number of floating psychic weapons orbiting the mage per rarity tier
+  private getPsychicBladeCount(weapon: WeaponDef): number {
+    const rank = RARITY_RANK[weapon.rarity];
+    if (rank === 1) return 2; // Starter/basic still gets a sleek main + spirit echo!
+    if (rank === 2) return 3;
+    if (rank === 3) return 5;
+    if (rank === 4) return 7;
+    return 9; // Mythic God-Emperor sword domain!
+  }
 
-    // Weapon scale tuned per family so every detail (tsuba, wrap, hamon, kanji, tassel) is crisp & bold!
-    const baseScale =
-      weapon.family === 'yari'
-        ? 1.15
-        : weapon.family === 'katana'
-        ? 1.08
-        : weapon.family === 'bow'
-        ? 1.04
-        : weapon.family === 'bell'
-        ? 1.06
-        : weapon.family === 'ofuda'
-        ? 0.96
-        : 0.92;
+  private updatePsychicWeapons(dt: number) {
+    this.psychicTime += dt;
+    const weapon = this.getActiveWeapon();
+    const rank = RARITY_RANK[weapon.rarity];
+    const desiredCount = this.getPsychicBladeCount(weapon);
+    const aimA = this.getAimAngle();
 
-    // Dynamic attack animation kinematics
-    let renderAngle = aimA;
-    let thrustOffset = 0;
-    let swingExtraScale = 1;
-    let swingAlpha = 0;
+    // Spring-lag behind movement velocity for true telekinetic weight
+    const targetLagX = -this.pvx * 0.085;
+    const targetLagY = -this.pvy * 0.065;
+    this.psychicLagX += (targetLagX - this.psychicLagX) * Math.min(1, dt * 7);
+    this.psychicLagY += (targetLagY - this.psychicLagY) * Math.min(1, dt * 7);
 
-    if (this.attackAnimTimer > 0 && this.attackAnimMax > 0) {
-      const p = 1 - this.attackAnimTimer / this.attackAnimMax; // 0 -> 1
-      const easeOut = 1 - Math.pow(1 - p, 3);
-      renderAngle = this.lastAimAngle;
-      if (weapon.family === 'katana' || weapon.family === 'bell') {
-        const swingSpan = weapon.family === 'bell' ? 1.85 : 1.48;
-        const localSwing = (-swingSpan * 0.65 + easeOut * swingSpan * 1.35) * this.attackSwingDir;
-        renderAngle = this.lastAimAngle + (Math.cos(this.lastAimAngle) < 0 ? -localSwing : localSwing);
-        swingExtraScale = 1 + Math.sin(p * Math.PI) * 0.18;
-        swingAlpha = Math.sin(p * Math.PI);
-        thrustOffset = Math.sin(p * Math.PI) * 8;
-      } else if (weapon.family === 'yari') {
-        thrustOffset = Math.sin(p * Math.PI) * 26;
-        swingExtraScale = 1 + Math.sin(p * Math.PI) * 0.12;
-        swingAlpha = Math.sin(p * Math.PI);
-      } else {
-        // Bow / Ofuda / Shuriken crisp recoil pullback
-        thrustOffset = -Math.sin(p * Math.PI) * 9;
-        swingAlpha = Math.sin(p * Math.PI) * 0.7;
-      }
-    } else {
-      // Gentle idle rest pose tilted slightly along aim line
-      const restTilt = facingLeft ? -0.18 : 0.18;
-      renderAngle = aimA + restTilt;
+    while (this.psychicBlades.length < desiredCount) {
+      this.psychicBlades.push({
+        x: this.px,
+        y: this.py - 28,
+        angle: aimA,
+        scale: 1,
+        trail: [],
+      });
+    }
+    if (this.psychicBlades.length > desiredCount) {
+      this.psychicBlades.length = desiredCount;
     }
 
-    const handX = (facingLeft ? -10 : 10) + Math.cos(renderAngle) * thrustOffset;
-    const handY = -14 + bob + Math.sin(renderAngle) * thrustOffset;
+    const baseWeaponScale =
+      weapon.family === 'yari'
+        ? 1.06
+        : weapon.family === 'katana'
+        ? 1.0
+        : weapon.family === 'bow'
+        ? 0.96
+        : weapon.family === 'bell'
+        ? 0.98
+        : 0.9;
+
+    const attacking = this.attackAnimTimer > 0 && this.attackAnimMax > 0;
+    const atkP = attacking ? 1 - this.attackAnimTimer / this.attackAnimMax : 0; // 0 -> 1
+    const maxTrail = attacking ? 5 + rank : 3 + Math.min(3, rank);
+
+    for (let i = 0; i < desiredCount; i++) {
+      const b = this.psychicBlades[i];
+      const isLead = i === 0;
+      const cloneIdx = i - 1;
+      const cloneCount = Math.max(1, desiredCount - 1);
+      const wave = this.psychicTime * (1.8 + rank * 0.25) + i * 1.15;
+
+      // Bespoke per-weapon resting orbit geometry across ALL 30 weapons!
+      const profile = getSakugaProfile(weapon);
+      const slot = computeOrbitSlot(
+        profile.formation,
+        i,
+        desiredCount,
+        this.px + this.psychicLagX,
+        this.py + this.psychicLagY,
+        aimA,
+        this.psychicTime * profile.orbitSpeed,
+        rank
+      );
+      let tx = slot.tx;
+      let ty = slot.ty;
+      let ta = slot.ta;
+      let ts = baseWeaponScale * slot.scaleMult;
+
+      // Choreographed brutal telekinetic attack motion when casting!
+      if (attacking) {
+        const delay = isLead ? 0 : Math.min(0.32, i * 0.04);
+        const localP = Math.max(0, Math.min(1, (atkP - delay) / Math.max(0.25, 1 - delay)));
+        const ease = 1 - Math.pow(1 - localP, 3);
+        const launchAngle = this.lastAimAngle;
+        const flipSwing = Math.cos(launchAngle) < 0 ? -1 : 1;
+
+        if (weapon.family === 'katana') {
+          // Whip across a massive floating arc far away from her body!
+          const sweepDir = (i % 2 === 0 ? 1 : -1) * this.attackSwingDir * flipSwing;
+          const span = 1.65 + rank * 0.12;
+          const arcA = launchAngle + (-span * 0.68 + ease * span * 1.36) * sweepDir;
+          const orbitDist = (isLead ? 68 : 54 + (i % 3) * 18) + rank * 5;
+          tx = this.px + Math.cos(arcA) * orbitDist;
+          ty = this.py - 12 + Math.sin(arcA) * orbitDist * 0.78;
+          ta = arcA + Math.PI * 0.28 * sweepDir;
+          ts *= 1 + Math.sin(localP * Math.PI) * (0.28 + rank * 0.05);
+        } else if (weapon.family === 'yari') {
+          // Snap into lance formation and meteor-thrust straight ahead!
+          const thrustDist = Math.sin(localP * Math.PI) * (88 + rank * 14);
+          const lane = isLead ? 0 : ((i % 2 === 0 ? 1 : -1) * Math.ceil(i / 2) * 14);
+          tx = this.px + Math.cos(launchAngle) * (22 + thrustDist) - Math.sin(launchAngle) * lane;
+          ty = this.py - 12 + Math.sin(launchAngle) * (22 + thrustDist) + Math.cos(launchAngle) * lane;
+          ta = launchAngle;
+          ts *= 1 + Math.sin(localP * Math.PI) * 0.24;
+        } else if (weapon.family === 'bell') {
+          // Expand violently into a blazing ritual storm ring around her!
+          const ringA = (i / desiredCount) * Math.PI * 2 + ease * Math.PI * (1.2 + rank * 0.25);
+          const ringR = 54 + Math.sin(localP * Math.PI) * (42 + rank * 9);
+          tx = this.px + Math.cos(ringA) * ringR;
+          ty = this.py - 10 + Math.sin(ringA) * ringR * 0.72;
+          ta = ringA + Math.PI * 0.5;
+          ts *= 1 + Math.sin(localP * Math.PI) * 0.25;
+        } else {
+          // Ranged array: fan wide in front of her and pulse backward on telekinetic launch!
+          const spread = Math.min(1.8, 0.55 + desiredCount * 0.14);
+          const f = desiredCount === 1 ? 0.5 : i / (desiredCount - 1);
+          const fanA = launchAngle - spread * 0.5 + f * spread;
+          const recoil = -Math.sin(localP * Math.PI) * (10 + rank * 2);
+          const rDist = 42 + rank * 4 + recoil;
+          tx = this.px + Math.cos(fanA) * rDist;
+          ty = this.py - 14 + Math.sin(fanA) * rDist * 0.85;
+          ta = launchAngle + (f - 0.5) * 0.15;
+          ts *= 1 + Math.sin(localP * Math.PI) * 0.2;
+        }
+      }
+
+      // Snappy lerp during attack, silky telekinetic drift when idling
+      const followRate = attacking ? 26 : 9.5;
+      b.x += (tx - b.x) * Math.min(1, dt * followRate);
+      b.y += (ty - b.y) * Math.min(1, dt * followRate);
+      let dAngle = ta - b.angle;
+      while (dAngle > Math.PI) dAngle -= Math.PI * 2;
+      while (dAngle < -Math.PI) dAngle += Math.PI * 2;
+      b.angle += dAngle * Math.min(1, dt * (attacking ? 28 : 10));
+      b.scale += (ts - b.scale) * Math.min(1, dt * 14);
+
+      // Motion ribbon trail points
+      b.trail.push({ x: b.x, y: b.y });
+      if (b.trail.length > maxTrail) {
+        b.trail.splice(0, b.trail.length - maxTrail);
+      }
+    }
+
+    // Ambient Donghua spirit motes rising from floating blade array
+    if (this.phase === 'playing') {
+      this.weaponTipAccum += 1;
+      const emitEvery = Math.max(4, 16 - rank * 2.5);
+      if (this.weaponTipAccum >= emitEvery && this.psychicBlades.length > 0) {
+        this.weaponTipAccum = 0;
+        const pick = this.psychicBlades[Math.floor(Math.random() * this.psychicBlades.length)];
+        this.spawnParticle(
+          pick.x + (Math.random() - 0.5) * 14,
+          pick.y + (Math.random() - 0.5) * 14,
+          (Math.random() - 0.5) * 20,
+          -18 - Math.random() * 24,
+          1.8 + rank * 0.45,
+          Math.random() > 0.4 ? weapon.trailColor : '#fef08a',
+          0.32 + Math.random() * 0.28,
+          rank >= 4 && Math.random() > 0.55 ? 'ember' : 'spark'
+        );
+      }
+    }
+  }
+
+  // Rotating Chinese Xianxia / Bagua spirit circle under the mage OR vertically behind her back!
+  private drawPsychicCircle(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    radius: number,
+    weapon: WeaponDef,
+    isVerticalHalo: boolean,
+    now: number
+  ) {
+    const rank = RARITY_RANK[weapon.rarity];
+    const attacking = this.attackAnimTimer > 0;
+    const speedBoost = attacking ? 2.4 : 1.0;
+    const rot = now * 0.0012 * (0.65 + rank * 0.22) * speedBoost;
+    const pulse = 1 + Math.sin(now * 0.006) * (attacking ? 0.1 : 0.04);
 
     ctx.save();
-    ctx.translate(handX, handY);
-    ctx.rotate(renderAngle);
-    if (facingLeft) ctx.scale(1, -1);
+    ctx.translate(cx, cy);
+    if (!isVerticalHalo) {
+      ctx.scale(1, 0.44);
+    }
+    ctx.scale(pulse, pulse);
 
-    const sc = baseScale * swingExtraScale;
-    ctx.scale(sc, sc);
+    // Soft glowing center wash (pure flat translucent ellipse, zero heavy blur!)
+    ctx.globalAlpha = isVerticalHalo ? 0.1 + rank * 0.025 : 0.14 + rank * 0.03;
+    ctx.fillStyle = weapon.trailColor;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 0.92, 0, Math.PI * 2);
+    ctx.fill();
 
-    // Subtle rarity aura behind held weapon (makes Epic/Legendary/Mythic weapons feel iconic)
-    const isHighTier =
-      weapon.rarity === 'epic' || weapon.rarity === 'legendary' || weapon.rarity === 'mythic' || swingAlpha > 0.1;
-    if (isHighTier) {
-      ctx.save();
-      ctx.globalAlpha = 0.22 + swingAlpha * 0.34;
-      ctx.fillStyle = weapon.trailColor;
+    // Outer primary ring
+    ctx.rotate(rot);
+    ctx.globalAlpha = (isVerticalHalo ? 0.36 : 0.52) + rank * 0.07;
+    ctx.strokeStyle = weapon.trailColor;
+    ctx.lineWidth = 1.6 + rank * 0.45;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Inner bright white core ring
+    ctx.strokeStyle = weapon.color;
+    ctx.lineWidth = 1.2 + rank * 0.2;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 0.82, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Cardinal compass ticks (common+)
+    const tickCount = rank === 1 ? 4 : rank === 2 ? 6 : 8;
+    ctx.strokeStyle = '#fef9c3';
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i < tickCount; i++) {
+      const a = (i / tickCount) * Math.PI * 2;
       ctx.beginPath();
-      ctx.ellipse(22, 0, 22, 8 + swingAlpha * 5, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.moveTo(Math.cos(a) * radius * 0.78, Math.sin(a) * radius * 0.78);
+      ctx.lineTo(Math.cos(a) * radius * 1.08, Math.sin(a) * radius * 1.08);
+      ctx.stroke();
+    }
+
+    // Rare+: Rotating geometric Xianxia star / Bagua polygon
+    if (rank >= 2) {
+      ctx.save();
+      ctx.rotate(-rot * 2.1);
+      ctx.strokeStyle = rank >= 4 ? '#fde047' : weapon.color;
+      ctx.lineWidth = 1.2 + (rank >= 4 ? 0.6 : 0);
+      const pts = rank >= 3 ? 4 : 3;
+      for (let s = 0; s < 2; s++) {
+        ctx.beginPath();
+        for (let k = 0; k <= pts; k++) {
+          const a = (k / pts) * Math.PI * 2 + (s * Math.PI) / pts;
+          const x = Math.cos(a) * radius * 0.78;
+          const y = Math.sin(a) * radius * 0.78;
+          if (k === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
-    // Blade pivot is at (12, 16) in the 56x32 sprite canvas
-    ctx.drawImage(wSprite, -12, -16);
-
-    // Animated white slash glint flash across tip during active attack swing
-    if (swingAlpha > 0.25) {
-      ctx.save();
-      ctx.globalAlpha = swingAlpha * 0.85;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(28, -2, 16, 2);
-      ctx.restore();
+    // Legendary/Mythic: Orbiting blazing rune beads around outer halo!
+    if (rank >= 4) {
+      const orbCount = rank === 5 ? 8 : 6;
+      for (let i = 0; i < orbCount; i++) {
+        const a = (i / orbCount) * Math.PI * 2 - rot * 1.6;
+        const ox = Math.cos(a) * (radius * 1.12);
+        const oy = Math.sin(a) * (radius * 1.12);
+        ctx.fillStyle = i % 2 === 0 ? '#fde047' : '#ffffff';
+        ctx.beginPath();
+        ctx.arc(ox, oy, rank === 5 ? 3.4 : 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     ctx.restore();
+  }
 
-    // Subtle ambient sparkle particles from high-tier weapon blade tip
-    if (
-      this.phase === 'playing' &&
-      (weapon.rarity === 'rare' || weapon.rarity === 'epic' || weapon.rarity === 'legendary' || weapon.rarity === 'mythic')
-    ) {
-      this.weaponTipAccum += 1;
-      if (this.weaponTipAccum % 18 === 0) {
-        const tipDist = 34 * baseScale + thrustOffset;
-        const tx = this.px + (facingLeft ? -10 : 10) + Math.cos(renderAngle) * tipDist;
-        const ty = this.py - 14 + bob + Math.sin(renderAngle) * tipDist;
-        this.spawnParticle(
-          tx + (Math.random() - 0.5) * 8,
-          ty + (Math.random() - 0.5) * 8,
-          (Math.random() - 0.5) * 18,
-          -14 - Math.random() * 18,
-          2 + Math.random() * 1.5,
-          Math.random() > 0.45 ? weapon.trailColor : '#fef08a',
-          0.35 + Math.random() * 0.25,
-          'spark'
-        );
+  private drawPsychicBladesLayer(ctx: CanvasRenderingContext2D, layer: 'back' | 'front', weapon: WeaponDef, dead: boolean) {
+    if (dead || this.psychicBlades.length === 0) return;
+    const rank = RARITY_RANK[weapon.rarity];
+    const wSprite = this.atlas.getWeaponSprite(weapon);
+    const attacking = this.attackAnimTimer > 0;
+    const midY = this.py - 12;
+
+    for (let i = 0; i < this.psychicBlades.length; i++) {
+      const b = this.psychicBlades[i];
+      const isBack = attacking ? i > 0 && b.y < midY - 6 : i > 0;
+      if ((layer === 'back' && !isBack) || (layer === 'front' && isBack)) continue;
+
+      const isLead = i === 0;
+      const facingLeft = Math.cos(b.angle) < 0;
+
+      // Tapered luminous Donghua motion ribbon trail following every levitating blade!
+      if (b.trail.length >= 2) {
+        ctx.save();
+        for (let t = 1; t < b.trail.length; t++) {
+          const frac = t / b.trail.length;
+          const p0 = b.trail[t - 1];
+          const p1 = b.trail[t];
+          ctx.globalAlpha = frac * (attacking ? 0.62 : 0.24) * (isLead ? 1 : 0.72);
+          ctx.strokeStyle = frac > 0.72 && attacking ? '#ffffff' : weapon.trailColor;
+          ctx.lineWidth = (attacking ? 5 + rank * 1.4 : 2 + rank * 0.6) * frac;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(p0.x, p0.y);
+          ctx.lineTo(p1.x, p1.y);
+          ctx.stroke();
+        }
+        ctx.restore();
       }
+
+      // Faint psychic telekinesis tether filament linking her aura to lead & rare+ orbiting blades
+      if (isLead || rank >= 3) {
+        ctx.save();
+        ctx.globalAlpha = attacking ? 0.42 : 0.16 + rank * 0.03;
+        ctx.strokeStyle = rank >= 5 ? '#fde047' : weapon.trailColor;
+        ctx.lineWidth = isLead ? 1.6 : 1.0;
+        const startX = this.px + (facingLeft ? -8 : 8);
+        const startY = this.py - 18;
+        ctx.beginPath();
+        ctx.moveTo(startX, startY);
+        ctx.quadraticCurveTo((startX + b.x) * 0.5, Math.min(startY, b.y) - 10, b.x, b.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.save();
+      ctx.translate(Math.round(b.x), Math.round(b.y));
+      ctx.rotate(b.angle);
+      if (facingLeft) ctx.scale(1, -1);
+      ctx.scale(b.scale, b.scale);
+
+      // Lead blade stays opaque & crisp; spectral echoes glow vividly like ethereal clones!
+      ctx.globalAlpha = isLead ? 1.0 : attacking ? 0.92 : 0.68 + rank * 0.05;
+
+      // Energy aura glow hugging floating weapon
+      ctx.save();
+      ctx.globalAlpha = (isLead ? 0.24 : 0.18) + rank * 0.04 + (attacking ? 0.22 : 0);
+      ctx.fillStyle = isLead ? weapon.trailColor : weapon.color;
+      ctx.beginPath();
+      ctx.ellipse(20, 0, 22, 6 + rank * 1.2 + (attacking ? 4 : 0), 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Detailed pixel weapon canvas (pivot at 12,16 -> center nicely around floating anchor)
+      ctx.drawImage(wSprite, -22, -16);
+
+      // Tip razor glint on attack or high-tier weapons
+      if (attacking || rank >= 4) {
+        ctx.save();
+        ctx.globalAlpha = attacking ? 0.9 : 0.5;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(18, -1.5, 14, 2.5);
+        ctx.restore();
+      }
+
+      ctx.restore();
     }
   }
 
@@ -2731,47 +3299,85 @@ export class YokaiGameEngine {
     const speed = Math.hypot(this.pvx, this.pvy);
     const moving = speed > 15;
     const dead = this.defeatedLastBossDelay > 0;
+    const now = performance.now();
     const aimA = this.getAimAngle();
     const activeWeapon = this.getActiveWeapon();
-    const weaponBehind = Math.sin(aimA) < -0.45 && this.attackAnimTimer <= 0;
+    const rank = RARITY_RANK[activeWeapon.rarity];
+    const hoverBob = dead ? 0 : Math.sin(now * 0.0045) * (rank >= 3 ? 3.5 : 1.5) - (rank >= 4 ? 3 : 0);
+
+    const profile = getSakugaProfile(activeWeapon);
+
+    // 1. Ground psychic Bagua circle directly on the floor under the mage!
+    if (!dead) {
+      this.drawPsychicCircle(ctx, Math.round(this.px), Math.round(this.py + 5), 26 + rank * 6.5, activeWeapon, false, now);
+    }
+
+    // 2. Back halo mandala behind her shoulders (Epic/Legendary/Mythic + subtle Rare!)
+    if (!dead && rank >= 2) {
+      this.drawPsychicCircle(
+        ctx,
+        Math.round(this.px),
+        Math.round(this.py - 26 + hoverBob),
+        19 + rank * 5.2,
+        activeWeapon,
+        true,
+        now
+      );
+    }
+
+    // 2b. Dual celestial flowing silk ribbons ("hagoromo") behind her shoulders!
+    if (!dead) {
+      drawCelestialRibbons(
+        ctx,
+        Math.round(this.px),
+        Math.round(this.py + hoverBob),
+        this.pvx,
+        this.pvy,
+        this.psychicTime,
+        profile.ribbonColor,
+        profile.secondaryColor,
+        rank,
+        this.attackAnimTimer > 0
+      );
+    }
+
+    // 3. Back layer floating psychic weapons & motion ribbons (world-space coords!)
+    this.drawPsychicBladesLayer(ctx, 'back', activeWeapon, dead);
 
     ctx.save();
     ctx.translate(Math.round(this.px), Math.round(this.py));
 
-    // Ground contact shadow
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.46)';
+    // Ground contact shadow (shrinks softly as she levitates!)
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.44)';
     ctx.beginPath();
-    ctx.ellipse(0, 5, dead ? 24 : 18, dead ? 9 : 7, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 5, dead ? 24 : Math.max(12, 18 - rank), dead ? 9 : 6.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
     // Blink softly during invulnerability
-    if (this.pInvuln > 0 && Math.floor(performance.now() / 60) % 2 === 0 && this.dashTimer <= 0 && !dead) {
+    if (this.pInvuln > 0 && Math.floor(now / 60) % 2 === 0 && this.dashTimer <= 0 && !dead) {
       ctx.globalAlpha = 0.58;
     }
 
-    // Diegetic ground aiming arc pointing toward attack direction
+    // Diegetic ground aiming arc pointing toward psychic target direction
     if (!dead) {
       ctx.save();
-      ctx.strokeStyle = 'rgba(253, 224, 71, 0.65)';
+      ctx.strokeStyle = rank >= 4 ? 'rgba(253, 224, 71, 0.85)' : 'rgba(253, 224, 71, 0.65)';
       ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.arc(0, 2, 27, aimA - 0.36, aimA + 0.36);
+      ctx.arc(0, 2, 28 + rank * 1.5, aimA - 0.36, aimA + 0.36);
       ctx.stroke();
       ctx.restore();
     }
 
-    // Subtle impact halo glow when hurt
-    if (this.pHitFlash > 0 && !dead) {
+    // Subtle psychic aura flash when hurt or casting high-tier finisher
+    if ((this.pHitFlash > 0 || (this.attackAnimTimer > 0 && rank >= 4)) && !dead) {
       ctx.save();
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+      ctx.fillStyle = this.pHitFlash > 0 ? 'rgba(255, 255, 255, 0.45)' : activeWeapon.trailColor;
+      ctx.globalAlpha = this.pHitFlash > 0 ? 0.5 : 0.24;
       ctx.beginPath();
-      ctx.ellipse(0, -18, 22, 28, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, -18 + hoverBob, 24, 30, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
-    }
-
-    if (weaponBehind) {
-      this.drawHeldWeapon(ctx, activeWeapon, aimA, dead);
     }
 
     const sheet = this.atlas.playerSheet;
@@ -2793,6 +3399,7 @@ export class YokaiGameEngine {
         row = 3;
         flipX = this.pFacing < 0;
       } else if (this.attackAnimTimer > 0) {
+        // Raised-hand telekinetic command pose!
         col = this.comboStep % 2 === 0 ? 0 : 1;
         row = 3;
         flipX = this.pFacing < 0;
@@ -2812,7 +3419,7 @@ export class YokaiGameEngine {
           row = speed > 140 || this.dashTimer > 0 ? 2 : 1;
         }
       } else {
-        col = 4 + (Math.floor(performance.now() / 220) % 4);
+        col = 4 + (Math.floor(now / 220) % 4);
         row = 0;
         flipX = this.pFacing < 0;
       }
@@ -2820,6 +3427,7 @@ export class YokaiGameEngine {
       const drawW = 63;
       const drawH = 72;
       ctx.save();
+      ctx.translate(0, hoverBob);
       ctx.scale((flipX ? -1 : 1) * this.pSquashX, this.pSquashY);
       ctx.drawImage(sheet, col * 112, row * 128, 112, 128, -drawW / 2, -drawH + 10, drawW, drawH);
       ctx.restore();
@@ -2827,16 +3435,29 @@ export class YokaiGameEngine {
       const frameIdx = moving ? (Math.floor(this.pAnimDist / 26) % 2 === 0 ? 1 : 2) : 0;
       const sprite = this.atlas.playerFrames[frameIdx];
       ctx.save();
+      ctx.translate(0, hoverBob);
       ctx.scale(this.pFacing * this.pSquashX * 2, this.pSquashY * 2);
       ctx.drawImage(sprite, -12, -23);
       ctx.restore();
     }
 
-    if (!weaponBehind) {
-      this.drawHeldWeapon(ctx, activeWeapon, aimA, dead);
+    ctx.restore();
+
+    // 4. Rising Xianxia double-helix spirit wisps spiraling upward around mage body
+    if (!dead) {
+      drawRisingAuraWisps(
+        ctx,
+        Math.round(this.px),
+        Math.round(this.py + hoverBob),
+        this.psychicTime,
+        activeWeapon.trailColor,
+        profile.secondaryColor,
+        rank
+      );
     }
 
-    ctx.restore();
+    // 5. Foreground floating lead/attacking psychic weapons & motion ribbons (in front of character!)
+    this.drawPsychicBladesLayer(ctx, 'front', activeWeapon, dead);
   }
 
   private drawEnemy(ctx: CanvasRenderingContext2D, e: EnemyEntity) {
@@ -2947,19 +3568,102 @@ export class YokaiGameEngine {
     }
   }
 
-  // Sweeping anime-style crescent sword slash ribbons with bright core!
+  // Sweeping Donghua/anime crescent sword slash ribbons, X-cleaves & exploding Bagua mandalas!
   private renderSlashes(ctx: CanvasRenderingContext2D) {
     for (const s of this.slashes) {
       const t = Math.max(0, s.life / s.maxLife);
+      const inten = s.intensity ?? 1;
       ctx.save();
       ctx.translate(s.x, s.y);
       ctx.rotate(s.angle);
-      ctx.globalAlpha = Math.pow(t, 0.7);
+      ctx.globalAlpha = Math.pow(t, 0.65);
 
-      if (s.kind === 'ring') {
+      if (s.kind === 'sakuga' && s.fxStyle) {
+        drawSakugaEffect(
+          ctx,
+          s.fxStyle,
+          s.x,
+          s.y,
+          s.angle,
+          s.radius,
+          t,
+          s.trailColor,
+          s.secondaryColor ?? '#ffffff',
+          inten
+        );
+      } else if (s.kind === 'mandala_burst') {
+        const r = s.radius * (0.28 + (1 - t) * 0.82);
+        ctx.rotate((1 - t) * 2.2);
+        // Outer blazing shockwave ring
+        ctx.strokeStyle = s.trailColor;
+        ctx.lineWidth = (10 + inten * 2.5) * t;
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Inner bright razor ring
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = (3 + inten * 0.6) * t;
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.96, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Dual counter-rotated Xianxia Bagua squares inside burst!
+        ctx.strokeStyle = inten >= 4 ? '#fde047' : s.color;
+        ctx.lineWidth = 2.6 * t;
+        for (let sq = 0; sq < 2; sq++) {
+          ctx.beginPath();
+          for (let k = 0; k <= 4; k++) {
+            const a = (k / 4) * Math.PI * 2 + (sq * Math.PI) / 4;
+            const px = Math.cos(a) * r * 0.78;
+            const py = Math.sin(a) * r * 0.78;
+            if (k === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+        }
+        // Radiating needle spikes for mythic/legendary brutality
+        if (inten >= 4) {
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2.2 * t;
+          for (let i = 0; i < 8; i++) {
+            const a = (i / 8) * Math.PI * 2;
+            ctx.beginPath();
+            ctx.moveTo(Math.cos(a) * r * 0.65, Math.sin(a) * r * 0.65);
+            ctx.lineTo(Math.cos(a) * r * 1.24, Math.sin(a) * r * 1.24);
+            ctx.stroke();
+          }
+        }
+      } else if (s.kind === 'x_cleave') {
+        const len = s.radius * (0.75 + (1 - t) * 0.55);
+        const wOuter = (14 + inten * 3) * t;
+        const wCore = (5 + inten * 1) * t;
+        for (const diag of [-0.68, 0.68]) {
+          ctx.save();
+          ctx.rotate(diag);
+          ctx.fillStyle = s.trailColor;
+          ctx.beginPath();
+          ctx.moveTo(-len, 0);
+          ctx.lineTo(0, -wOuter);
+          ctx.lineTo(len, 0);
+          ctx.lineTo(0, wOuter);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.moveTo(-len * 0.92, 0);
+          ctx.lineTo(0, -wCore);
+          ctx.lineTo(len * 0.92, 0);
+          ctx.lineTo(0, wCore);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+      } else if (s.kind === 'ring') {
         const r = s.radius * (0.35 + (1 - t) * 0.72);
         ctx.strokeStyle = s.trailColor;
-        ctx.lineWidth = 14 * t;
+        ctx.lineWidth = (12 + inten * 1.8) * t;
         ctx.beginPath();
         ctx.arc(0, 0, r, 0, Math.PI * 2);
         ctx.stroke();
@@ -2969,19 +3673,20 @@ export class YokaiGameEngine {
         ctx.arc(0, 0, r, 0, Math.PI * 2);
         ctx.stroke();
       } else if (s.kind === 'thrust') {
-        const len = s.radius * (0.85 + (1 - t) * 0.25);
+        const len = s.radius * (0.85 + (1 - t) * 0.3);
+        const w = (13 + inten * 2.5) * t;
         ctx.fillStyle = s.trailColor;
         ctx.beginPath();
-        ctx.moveTo(0, -14 * t);
+        ctx.moveTo(-16, -w);
         ctx.lineTo(len, 0);
-        ctx.lineTo(0, 14 * t);
+        ctx.lineTo(-16, w);
         ctx.closePath();
         ctx.fill();
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
-        ctx.moveTo(0, -5 * t);
+        ctx.moveTo(-10, -w * 0.36);
         ctx.lineTo(len * 0.96, 0);
-        ctx.lineTo(0, 5 * t);
+        ctx.lineTo(-10, w * 0.36);
         ctx.closePath();
         ctx.fill();
       } else {
@@ -2989,9 +3694,9 @@ export class YokaiGameEngine {
         const startA = -s.arc * 0.5;
         const endA = s.arc * 0.5;
 
-        // Outer colored anime slash ribbon
+        // Outer colored anime slash ribbon (heavier & wilder on Legendary/Mythic!)
         ctx.strokeStyle = s.trailColor;
-        ctx.lineWidth = 26 * t;
+        ctx.lineWidth = (22 + inten * 4.5) * t;
         ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.arc(0, 0, rOuter, startA, endA);
@@ -2999,17 +3704,27 @@ export class YokaiGameEngine {
 
         // Mid vivid blade tint
         ctx.strokeStyle = s.color;
-        ctx.lineWidth = 13 * t;
+        ctx.lineWidth = (11 + inten * 2.2) * t;
         ctx.beginPath();
-        ctx.arc(0, 0, rOuter + 2, startA + 0.06, endA - 0.06);
+        ctx.arc(0, 0, rOuter + 2, startA + 0.05, endA - 0.05);
         ctx.stroke();
 
         // Razor white inner core
         ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 4.5 * t;
+        ctx.lineWidth = (4 + inten * 0.9) * t;
         ctx.beginPath();
-        ctx.arc(0, 0, rOuter + 3, startA + 0.14, endA - 0.14);
+        ctx.arc(0, 0, rOuter + 3, startA + 0.12, endA - 0.12);
         ctx.stroke();
+
+        // High-rarity secondary outer energy echo arc
+        if (inten >= 3) {
+          ctx.globalAlpha = Math.pow(t, 0.8) * 0.65;
+          ctx.strokeStyle = inten === 5 ? '#fde047' : s.color;
+          ctx.lineWidth = (4 + inten) * t;
+          ctx.beginPath();
+          ctx.arc(0, 0, rOuter + 14 + (1 - t) * 18, startA + 0.1, endA - 0.1);
+          ctx.stroke();
+        }
       }
       ctx.restore();
     }
