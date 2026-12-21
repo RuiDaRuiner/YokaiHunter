@@ -1,57 +1,39 @@
-// Cinematic Donghua / Anime Procedural Web Audio Engine
-// Uses a shared DynamicsCompressor master bus, pre-baked stereo temple-hall
-// ConvolverNode reverb send, pre-baked pink-tinted noise buffer (zero GC),
-// Japanese Yo pentatonic consonance, and layered sub-bass / taiko / gong synthesis.
+// AAA-Inspired Broadband Procedural Sound Engine
+// Built directly on proven game-audio engineering principles:
+// 1. Wide-spectrum noise (white + pink + brown) — NOT narrow resonant bandpass tubes ("bottle" sound!)
+// 2. Low-Q filter shaping (Q = 0.5–0.9) with a surgical -5 dB cut at 480 Hz to remove hollow/boxy mids
+// 3. Open top-end air (+3 dB high-shelf @ 4.2 kHz) for razor-sharp katana steel, sparks & impact snaps
+// 4. Smooth diffused stereo ambience (NO loud discrete comb-filter early taps that create bucket/pipe ringing)
+// 5. Three-layer AAA combat design: High Transient Snap + Dynamic Air Whoosh + Tight Sub Weight
 
 export type SlashSoundStyle = 'katana' | 'yari' | 'bell' | 'kagune';
 export type ShootSoundStyle = 'ofuda' | 'shuriken' | 'bow' | 'beam' | 'blade';
 export type PetSoundKind = 'bijudama' | 'wyvern' | 'dragon' | 'phoenix' | 'heavy' | 'light';
 
-// Japanese Yo / bright pentatonic frequencies across 3 octaves (always harmonically consonant!)
-const PENTATONIC_HZ = [
-  293.66, // D4
-  329.63, // E4
-  392.0,  // G4
-  440.0,  // A4
-  493.88, // B4
-  587.33, // D5
-  659.25, // E5
-  783.99, // G5
-  880.0,  // A5
-  987.77, // B5
-  1174.66, // D6
-  1318.51, // E6
-  1567.98, // G6
-  1760.0, // A6
-];
-
 class SoundEngine {
   private ctx: AudioContext | null = null;
-  private masterGain: GainNode | null = null;
-  private compressor: DynamicsCompressorNode | null = null;
+  private busInput: GainNode | null = null;
   private reverbNode: ConvolverNode | null = null;
   private reverbGain: GainNode | null = null;
-  private noiseBuffer: AudioBuffer | null = null;
-  public muted = false;
 
+  // Pre-baked full-spectrum acoustic noise buffers (zero GC)
+  private whiteNoise: AudioBuffer | null = null;
+  private pinkNoise: AudioBuffer | null = null;
+  private brownNoise: AudioBuffer | null = null;
+
+  public muted = false;
   private isMobile = false;
   private activeVoices = 0;
-  private maxVoices = 34;
+  private maxVoices = 44;
   private lastPlayed: Record<string, number> = {};
 
-  // Dopamine escalation state (streak pitch climbing!)
-  private pickupChain = 0;
-  private lastPickupMs = 0;
-  private killChain = 0;
-  private lastKillMs = 0;
-  private hitChain = 0;
-  private lastHitMs = 0;
+  private coinStep = 0;
 
   public setMobileMode(mobile: boolean) {
     this.isMobile = mobile;
-    this.maxVoices = mobile ? 24 : 34;
+    this.maxVoices = mobile ? 26 : 44;
     if (this.ctx && this.reverbGain) {
-      this.reverbGain.gain.setValueAtTime(mobile ? 0.28 : 0.42, this.ctx.currentTime);
+      this.reverbGain.gain.setValueAtTime(mobile ? 0.14 : 0.22, this.ctx.currentTime);
     }
   }
 
@@ -67,79 +49,157 @@ class SoundEngine {
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AC) return;
       const ctx = new AC();
+
+      const busInput = ctx.createGain();
+      busInput.gain.setValueAtTime(1.0, ctx.currentTime);
+
+      // Transparent mastering EQ:
+      // - tight clean sub weight (90 Hz)
+      // - surgical cut in the hollow/boxy "bottle" region (480 Hz)
+      // - open crisp air & steel clarity (4.2 kHz+)
+      const lowShelf = ctx.createBiquadFilter();
+      lowShelf.type = 'lowshelf';
+      lowShelf.frequency.setValueAtTime(90, ctx.currentTime);
+      lowShelf.gain.setValueAtTime(2.6, ctx.currentTime);
+
+      const boxyCut = ctx.createBiquadFilter();
+      boxyCut.type = 'peaking';
+      boxyCut.frequency.setValueAtTime(480, ctx.currentTime);
+      boxyCut.Q.setValueAtTime(1.6, ctx.currentTime);
+      boxyCut.gain.setValueAtTime(-5.2, ctx.currentTime);
+
+      const airShelf = ctx.createBiquadFilter();
+      airShelf.type = 'highshelf';
+      airShelf.frequency.setValueAtTime(4200, ctx.currentTime);
+      airShelf.gain.setValueAtTime(3.2, ctx.currentTime);
+
+      // Gentle soft-clip warmth (never heavy distortion/muffling)
+      const saturator = ctx.createWaveShaper();
+      saturator.curve = this.buildSoftClipCurve(1.18);
+      saturator.oversample = '2x';
+
+      // Clean diffused stereo air reverb (high-passed so it never muds/boxes low-mids)
+      const rev = ctx.createConvolver();
+      rev.buffer = this.buildCleanDiffuseImpulse(ctx);
+      const revHP = ctx.createBiquadFilter();
+      revHP.type = 'highpass';
+      revHP.frequency.setValueAtTime(360, ctx.currentTime);
+      const revLP = ctx.createBiquadFilter();
+      revLP.type = 'lowpass';
+      revLP.frequency.setValueAtTime(7800, ctx.currentTime);
+      const revGain = ctx.createGain();
+      revGain.gain.setValueAtTime(this.isMobile ? 0.14 : 0.22, ctx.currentTime);
+
       const comp = ctx.createDynamicsCompressor();
       comp.threshold.setValueAtTime(-14, ctx.currentTime);
-      comp.knee.setValueAtTime(18, ctx.currentTime);
-      comp.ratio.setValueAtTime(5.2, ctx.currentTime);
+      comp.knee.setValueAtTime(14, ctx.currentTime);
+      comp.ratio.setValueAtTime(4.2, ctx.currentTime);
       comp.attack.setValueAtTime(0.003, ctx.currentTime);
-      comp.release.setValueAtTime(0.16, ctx.currentTime);
+      comp.release.setValueAtTime(0.14, ctx.currentTime);
 
       const master = ctx.createGain();
-      master.gain.setValueAtTime(0.92, ctx.currentTime);
+      master.gain.setValueAtTime(0.95, ctx.currentTime);
 
-      // Shared synthetic stereo hall reverb for grand anime/donghua atmosphere
-      const rev = ctx.createConvolver();
-      rev.buffer = this.buildHallImpulse(ctx);
-      const revGain = ctx.createGain();
-      revGain.gain.setValueAtTime(this.isMobile ? 0.28 : 0.42, ctx.currentTime);
-      rev.connect(revGain);
+      busInput.connect(lowShelf);
+      lowShelf.connect(boxyCut);
+      boxyCut.connect(airShelf);
+      airShelf.connect(saturator);
+      saturator.connect(comp);
+
+      rev.connect(revHP);
+      revHP.connect(revLP);
+      revLP.connect(revGain);
       revGain.connect(comp);
 
       comp.connect(master);
       master.connect(ctx.destination);
 
       this.ctx = ctx;
-      this.compressor = comp;
-      this.masterGain = master;
+      this.busInput = busInput;
       this.reverbNode = rev;
       this.reverbGain = revGain;
-      this.noiseBuffer = this.buildNoiseBuffer(ctx);
+      this.whiteNoise = this.buildWhiteNoise(ctx);
+      this.pinkNoise = this.buildPinkNoise(ctx);
+      this.brownNoise = this.buildBrownNoise(ctx);
     }
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
   }
 
-  private buildNoiseBuffer(ctx: AudioContext): AudioBuffer {
-    const length = Math.floor(ctx.sampleRate * 0.55);
-    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    // Warm pink-tinted noise so whooshes, flames & thunder feel rich, never harsh hiss
-    let b0 = 0;
-    let b1 = 0;
-    for (let i = 0; i < length; i++) {
-      const white = Math.random() * 2 - 1;
-      b0 = 0.86 * b0 + white * 0.14;
-      b1 = 0.62 * b1 + white * 0.38;
-      data[i] = Math.max(-1, Math.min(1, (b0 + b1 + white * 0.32) * 0.82));
+  private buildSoftClipCurve(drive: number): Float32Array<ArrayBuffer> {
+    const n = 512;
+    const ab = new ArrayBuffer(n * 4);
+    const out = new Float32Array(ab);
+    const norm = Math.tanh(drive);
+    for (let i = 0; i < n; i++) {
+      const x = (i * 2) / n - 1;
+      out[i] = Math.tanh(x * drive) / norm;
     }
-    return buffer;
+    return out;
   }
 
-  private buildHallImpulse(ctx: AudioContext): AudioBuffer {
-    // Lightweight ~1.1s stereo velvet-smoothed shrine-hall impulse response
-    const duration = this.isMobile ? 0.85 : 1.2;
-    const length = Math.floor(ctx.sampleRate * duration);
-    const ir = ctx.createBuffer(2, length, ctx.sampleRate);
+  private buildWhiteNoise(ctx: AudioContext): AudioBuffer {
+    const len = Math.floor(ctx.sampleRate * 1.0);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      d[i] = Math.random() * 2 - 1;
+    }
+    return buf;
+  }
+
+  private buildPinkNoise(ctx: AudioContext): AudioBuffer {
+    const len = Math.floor(ctx.sampleRate * 1.0);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+    for (let i = 0; i < len; i++) {
+      const w = Math.random() * 2 - 1;
+      b0 = 0.99886 * b0 + w * 0.0555179;
+      b1 = 0.99332 * b1 + w * 0.0750759;
+      b2 = 0.96900 * b2 + w * 0.1538520;
+      b3 = 0.86650 * b3 + w * 0.3104856;
+      b4 = 0.55000 * b4 + w * 0.5329522;
+      b5 = -0.7616 * b5 - w * 0.0168980;
+      d[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.14));
+      b6 = w * 0.115926;
+    }
+    return buf;
+  }
+
+  private buildBrownNoise(ctx: AudioContext): AudioBuffer {
+    const len = Math.floor(ctx.sampleRate * 1.2);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < len; i++) {
+      const w = Math.random() * 2 - 1;
+      last = (last + 0.05 * w) / 1.05;
+      d[i] = Math.max(-1, Math.min(1, last * 3.0));
+    }
+    return buf;
+  }
+
+  private buildCleanDiffuseImpulse(ctx: AudioContext): AudioBuffer {
+    // Pure smooth stereo velvet decay — zero discrete comb-filter echoes!
+    const duration = this.isMobile ? 0.72 : 1.05;
+    const len = Math.floor(ctx.sampleRate * duration);
+    const ir = ctx.createBuffer(2, len, ctx.sampleRate);
     for (let ch = 0; ch < 2; ch++) {
-      const data = ir.getChannelData(ch);
-      let lp = 0;
-      for (let i = 0; i < length; i++) {
-        const t = i / length;
-        // Soft early bloom + smooth exponential decay
-        const env = (t < 0.015 ? t / 0.015 : 1) * Math.pow(1 - t, 2.75);
-        const white = Math.random() * 2 - 1;
-        // Progressive low-pass darkening mimics real wooden shrine/stone arena acoustics
-        const alpha = 0.28 * (1 - t * 0.65) + 0.06;
-        lp += (white - lp) * alpha;
-        data[i] = lp * env * 0.68;
+      const d = ir.getChannelData(ch);
+      for (let i = 0; i < len; i++) {
+        const t = i / len;
+        const attack = t < 0.012 ? t / 0.012 : 1;
+        const decay = Math.pow(1 - t, 3.0);
+        d[i] = (Math.random() * 2 - 1) * attack * decay * 0.5;
       }
     }
     return ir;
   }
 
   private canPlay(key: string, cooldownMs: number): boolean {
-    if (this.muted || !this.ctx || !this.compressor || this.activeVoices >= this.maxVoices) return false;
+    if (this.muted || !this.ctx || !this.busInput || this.activeVoices >= this.maxVoices) return false;
     const now = performance.now();
     const prev = this.lastPlayed[key] ?? 0;
     if (now - prev < cooldownMs) return false;
@@ -147,538 +207,572 @@ class SoundEngine {
     return true;
   }
 
-  private routeOutput(node: AudioNode, ctx: AudioContext, reverbAmt: number) {
-    if (!this.compressor) return;
-    node.connect(this.compressor);
+  private j(spread = 0.07): number {
+    return 1 + (Math.random() * 2 - 1) * spread;
+  }
+
+  private route(node: AudioNode, ctx: AudioContext, reverbAmt: number, cleanup: AudioNode[]) {
+    if (!this.busInput) return;
+    node.connect(this.busInput);
     if (reverbAmt > 0.01 && this.reverbNode) {
       const send = ctx.createGain();
-      send.gain.setValueAtTime(Math.min(1, reverbAmt), ctx.currentTime);
+      send.gain.setValueAtTime(Math.min(0.85, reverbAmt), ctx.currentTime);
       node.connect(send);
       send.connect(this.reverbNode);
-      // Disconnect send once caller stops by attaching a cleanup helper on node stop
-      (node as unknown as { __send?: GainNode }).__send = send;
+      cleanup.push(send);
     }
   }
 
-  private playTone(
-    freqStart: number,
-    freqEnd: number,
+  private track(src: AudioScheduledSourceNode, cleanup: AudioNode[]) {
+    this.activeVoices++;
+    src.onended = () => {
+      this.activeVoices = Math.max(0, this.activeVoices - 1);
+      for (let i = 0; i < cleanup.length; i++) {
+        try { cleanup[i].disconnect(); } catch { /* noop */ }
+      }
+      try { src.disconnect(); } catch { /* noop */ }
+    };
+  }
+
+  // --- Clean Broadband Noise Layer (Low-Q so it NEVER rings like a pipe/bottle!) ---
+
+  private noise(
+    kind: 'white' | 'pink' | 'brown',
     duration: number,
-    type: OscillatorType,
-    volume = 0.08,
+    filterType: BiquadFilterType,
+    fStart: number,
+    fMid: number,
+    fEnd: number,
+    q: number,
+    vol: number,
     delay = 0,
-    attack = 0.004,
-    reverb = 0
+    attack = 0.005,
+    reverb = 0.15
   ) {
     const ctx = this.ctx;
-    const out = this.compressor;
-    if (this.muted || !ctx || !out || this.activeVoices >= this.maxVoices) return;
+    const buf = kind === 'white' ? this.whiteNoise : kind === 'brown' ? this.brownNoise : this.pinkNoise;
+    if (this.muted || !ctx || !this.busInput || !buf || this.activeVoices >= this.maxVoices) return;
+
+    const start = ctx.currentTime + delay;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = duration > buf.duration * 0.9;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.Q.setValueAtTime(Math.min(1.6, Math.max(0.35, q)), start);
+    filter.frequency.setValueAtTime(Math.max(40, fStart), start);
+    if (fMid !== fStart) {
+      filter.frequency.exponentialRampToValueAtTime(Math.max(40, fMid), start + duration * 0.36);
+    }
+    if (fEnd !== fMid) {
+      filter.frequency.exponentialRampToValueAtTime(Math.max(40, fEnd), start + duration);
+    }
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.linearRampToValueAtTime(vol, start + Math.min(attack, duration * 0.45));
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+
+    const cleanup: AudioNode[] = [filter, gain];
+    src.connect(filter);
+    filter.connect(gain);
+    this.route(gain, ctx, reverb, cleanup);
+    this.track(src, cleanup);
+
+    const maxOff = Math.max(0, buf.duration - Math.min(buf.duration, duration) - 0.02);
+    src.start(start, Math.random() * maxOff);
+    src.stop(start + duration + 0.03);
+  }
+
+  // --- Clean Tone Layer ---
+
+  private tone(
+    type: OscillatorType,
+    fStart: number,
+    fEnd: number,
+    duration: number,
+    vol: number,
+    delay = 0,
+    attack = 0.004,
+    reverb = 0.1,
+    lpCutoff?: number
+  ) {
+    const ctx = this.ctx;
+    if (this.muted || !ctx || !this.busInput || this.activeVoices >= this.maxVoices) return;
+
     const start = ctx.currentTime + delay;
     const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    this.activeVoices++;
     osc.type = type;
-    osc.frequency.setValueAtTime(Math.max(28, freqStart), start);
-    if (freqEnd !== freqStart) {
-      osc.frequency.exponentialRampToValueAtTime(Math.max(28, freqEnd), start + duration);
+    osc.frequency.setValueAtTime(Math.max(24, fStart), start);
+    if (fEnd !== fStart) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(24, fEnd), start + duration);
     }
+
+    const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, start);
-    gain.gain.linearRampToValueAtTime(volume, start + Math.min(attack, duration * 0.35));
+    gain.gain.linearRampToValueAtTime(vol, start + Math.min(attack, duration * 0.45));
     gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
-    osc.connect(gain);
-    this.routeOutput(gain, ctx, reverb);
-    osc.onended = () => {
-      this.activeVoices = Math.max(0, this.activeVoices - 1);
-      const send = (gain as unknown as { __send?: GainNode }).__send;
-      if (send) {
-        send.disconnect();
-        delete (gain as unknown as { __send?: GainNode }).__send;
-      }
-      osc.disconnect();
-      gain.disconnect();
-    };
+
+    const cleanup: AudioNode[] = [gain];
+    if (lpCutoff && lpCutoff > 80) {
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(lpCutoff, start);
+      osc.connect(lp);
+      lp.connect(gain);
+      cleanup.push(lp);
+    } else {
+      osc.connect(gain);
+    }
+
+    this.route(gain, ctx, reverb, cleanup);
+    this.track(osc, cleanup);
     osc.start(start);
     osc.stop(start + duration + 0.03);
   }
 
-  private playNoise(
+  // Dramatic Anime / Donghua sweeping wind-blade WHOOSH:
+  // Curved swell envelope (not a sharp click!) + dual Doppler broadband air sweeps + pressure sub-gust
+  private whoosh(
     duration: number,
-    filterType: BiquadFilterType,
-    freqStart: number,
-    freqEnd: number,
-    q = 1.6,
-    volume = 0.06,
+    bodyPeakHz: number,
+    edgePeakHz: number,
+    vol: number,
     delay = 0,
-    reverb = 0
+    reverb = 0.26,
+    withSub = true
   ) {
-    const ctx = this.ctx;
-    const out = this.compressor;
-    const buf = this.noiseBuffer;
-    if (this.muted || !ctx || !out || !buf || this.activeVoices >= this.maxVoices) return;
-    const start = ctx.currentTime + delay;
-    const src = ctx.createBufferSource();
-    src.buffer = buf;
-    const filter = ctx.createBiquadFilter();
-    filter.type = filterType;
-    filter.Q.setValueAtTime(q, start);
-    filter.frequency.setValueAtTime(Math.max(55, freqStart), start);
-    if (freqEnd !== freqStart) {
-      filter.frequency.exponentialRampToValueAtTime(Math.max(55, freqEnd), start + duration);
+    const bodyAttack = duration * 0.28;
+    // Layer 1: Low-mid air displacement rush ("WOOO-")
+    this.noise(
+      'pink',
+      duration,
+      'bandpass',
+      bodyPeakHz * 0.2,
+      bodyPeakHz,
+      bodyPeakHz * 0.22,
+      0.56,
+      vol,
+      delay,
+      bodyAttack,
+      reverb
+    );
+    // Layer 2: High-velocity blade edge cutting air ("-OOOSH!")
+    this.noise(
+      'white',
+      duration * 0.9,
+      'bandpass',
+      edgePeakHz * 0.18,
+      edgePeakHz,
+      edgePeakHz * 0.2,
+      0.62,
+      vol * 0.78,
+      delay + 0.012,
+      duration * 0.24,
+      reverb * 0.95
+    );
+    // Layer 3: Subtle low pressure gust felt in headphones/speakers
+    if (withSub) {
+      this.tone('sine', 120, 48, duration * 0.78, vol * 0.52, delay + 0.01, duration * 0.2, 0.1);
     }
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.0001, start);
-    gain.gain.linearRampToValueAtTime(volume, start + 0.007);
-    gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
-    this.activeVoices++;
-    src.connect(filter);
-    filter.connect(gain);
-    this.routeOutput(gain, ctx, reverb);
-    src.onended = () => {
-      this.activeVoices = Math.max(0, this.activeVoices - 1);
-      const send = (gain as unknown as { __send?: GainNode }).__send;
-      if (send) {
-        send.disconnect();
-        delete (gain as unknown as { __send?: GainNode }).__send;
-      }
-      src.disconnect();
-      filter.disconnect();
-      gain.disconnect();
-    };
-    src.start(start, Math.random() * 0.14);
-    src.stop(start + duration + 0.03);
   }
 
-  // --- Reusable Grand Cinematic Primitives ---
-
-  private playSubBoom(fStart = 128, fEnd = 34, dur = 0.45, vol = 0.14, delay = 0, reverb = 0.25) {
-    this.playTone(fStart, fEnd, dur, 'sine', vol, delay, 0.006, reverb * 0.6);
-    this.playTone(fStart * 0.92, fEnd * 1.15, dur * 0.68, 'triangle', vol * 0.48, delay, 0.004, reverb);
+  // Bright, crisp katana/steel glint (pure high-frequency shimmering partials — zero bottle plonk!)
+  private steelRing(baseHz: number, dur: number, vol: number, delay = 0, reverb = 0.32) {
+    this.tone('sine', baseHz, baseHz * 0.992, dur, vol, delay, 0.002, reverb);
+    this.tone('sine', baseHz * 1.498, baseHz * 1.49, dur * 0.82, vol * 0.55, delay, 0.002, reverb);
+    this.tone('triangle', baseHz * 2.34, baseHz * 2.31, dur * 0.55, vol * 0.28, delay, 0.002, reverb);
   }
 
-  private playTaiko(baseHz = 92, vol = 0.14, delay = 0, reverb = 0.45) {
-    // Deep skin thump + resonant wooden body + crisp bachi stick snap
-    this.playTone(baseHz * 1.45, baseHz * 0.56, 0.34, 'triangle', vol, delay, 0.004, reverb);
-    this.playTone(baseHz * 0.96, baseHz * 0.42, 0.48, 'sine', vol * 0.95, delay, 0.005, reverb * 0.5);
-    this.playNoise(0.085, 'lowpass', 950, 220, 1.1, vol * 0.62, delay, reverb * 0.6);
+  // Tight physical chest-punch sub-drop (clean sine + crisp low attack)
+  private subPunch(fStart = 128, fEnd = 34, dur = 0.38, vol = 0.26, delay = 0, reverb = 0.12) {
+    this.tone('sine', fStart, fEnd, dur, vol, delay, 0.002, reverb * 0.4);
+    this.noise('brown', dur * 0.85, 'lowpass', 420, 180, 75, 0.6, vol * 0.95, delay, 0.003, reverb);
   }
 
-  private playGong(baseHz = 146.83, dur = 1.25, vol = 0.068, delay = 0) {
-    // Shimmering bronze Japanese temple gong with inharmonic bell partials
-    this.playTone(baseHz, baseHz * 0.985, dur, 'sine', vol, delay, 0.012, 0.78);
-    this.playTone(baseHz * 1.41, baseHz * 1.39, dur * 0.85, 'triangle', vol * 0.52, delay, 0.01, 0.82);
-    this.playTone(baseHz * 2.13, baseHz * 2.08, dur * 0.68, 'sine', vol * 0.34, delay + 0.01, 0.008, 0.85);
-    this.playNoise(dur * 0.55, 'bandpass', baseHz * 4.2, baseHz * 1.4, 2.2, vol * 0.45, delay, 0.75);
+  // Clean wide-body Japanese Taiko hit (no boxy mid buildup!)
+  private taiko(baseHz = 86, vol = 0.28, delay = 0, reverb = 0.38) {
+    this.tone('sine', baseHz * 1.4, baseHz * 0.52, 0.42, vol, delay, 0.003, reverb * 0.5);
+    this.noise('brown', 0.38, 'lowpass', 520, 180, 80, 0.6, vol * 0.88, delay, 0.003, reverb);
+    // Crisp wooden bachi skin snap
+    this.noise('white', 0.032, 'highpass', 1100, 900, 700, 0.6, vol * 0.46, delay, 0.001, reverb * 0.4);
   }
 
-  private playChord(
-    notes: number[],
-    duration: number,
-    type: OscillatorType,
-    volume: number,
-    stagger = 0.04,
-    delay = 0,
-    reverb = 0.55
-  ) {
-    notes.forEach((n, i) => {
-      this.playTone(n, n * 1.01, duration, type, volume, delay + i * stagger, 0.01, reverb);
-    });
+  // Warm wide cinematic brass horn chord (clean detuned saws, open cutoff so it roars, never muffled!)
+  private brassChord(notes: number[], dur: number, vol: number, delay = 0, attack = 0.07, openHz = 2600) {
+    for (const f of notes) {
+      this.tone('sawtooth', f * 0.994, f * 0.994, dur, vol * 0.44, delay, attack, 0.48, openHz);
+      this.tone('sawtooth', f * 1.006, f * 1.006, dur, vol * 0.44, delay, attack, 0.48, openHz);
+    }
   }
 
-  // --- Combat & Weapon VFX ---
+  // Clean bronze temple bell (bright clear harmonics without hollow mid mud)
+  private templeBell(baseHz = 196, dur = 1.8, vol = 0.09, delay = 0) {
+    this.noise('white', 0.025, 'highpass', 1600, 1200, 900, 0.6, vol * 1.2, delay, 0.001, 0.35);
+    this.tone('sine', baseHz, baseHz * 0.996, dur, vol, delay, 0.003, 0.65);
+    this.tone('sine', baseHz * 2.008, baseHz * 2.0, dur * 0.78, vol * 0.45, delay, 0.003, 0.68);
+    this.tone('sine', baseHz * 2.756, baseHz * 2.74, dur * 0.56, vol * 0.3, delay, 0.003, 0.7);
+    this.tone('sine', baseHz * 4.08, baseHz * 4.06, dur * 0.34, vol * 0.16, delay, 0.002, 0.7);
+  }
+
+  // =====================================================================
+  //                         COMBAT & WEAPON SFX
+  // =====================================================================
 
   public slash(pitchVar = 1, style: SlashSoundStyle = 'katana') {
-    if (!this.canPlay(`slash_${style}`, style === 'bell' ? 90 : 54)) return;
+    if (!this.canPlay(`slash_${style}`, style === 'bell' ? 115 : 68)) return;
+    const v = pitchVar * this.j(0.07);
+
     if (style === 'bell') {
-      // Cathedral bronze chime + resonant shrine overtone
-      const base = 440 * pitchVar;
-      this.playTone(base, base * 0.992, 0.42, 'sine', 0.085, 0, 0.005, 0.55);
-      this.playTone(base * 2.005, base * 1.99, 0.3, 'triangle', 0.045, 0, 0.004, 0.52);
-      this.playTone(base * 2.98, base * 2.95, 0.22, 'sine', 0.026, 0.01, 0.004, 0.6);
+      this.whoosh(0.24, 1300 * v, 3600 * v, 0.14, 0, 0.34, true);
+      this.templeBell(330 * v, 0.85, 0.058, 0.03);
       return;
     }
     if (style === 'yari') {
-      // High-velocity spear snap + sonic air tear + deep shaft thump
-      this.playNoise(0.115, 'bandpass', 2700 * pitchVar, 680 * pitchVar, 2.0, 0.088, 0, 0.24);
-      this.playTone(980 * pitchVar, 200 * pitchVar, 0.1, 'triangle', 0.056, 0, 0.003, 0.18);
-      this.playTone(170 * pitchVar, 70, 0.09, 'sine', 0.052, 0, 0.003, 0.12);
+      // Fierce piercing supersonic spear SWOOOSH!
+      this.whoosh(0.23, 1850 * v, 5600 * v, 0.21, 0, 0.24, true);
+      this.steelRing(3050 * v, 0.12, 0.03, 0.03, 0.24);
       return;
     }
     if (style === 'kagune') {
-      // Menacing bio-whip crack + low sub-growl
-      this.playNoise(0.13, 'bandpass', 1950 * pitchVar, 360 * pitchVar, 2.8, 0.098, 0, 0.28);
-      this.playTone(320 * pitchVar, 68, 0.16, 'sawtooth', 0.06, 0, 0.004, 0.22);
-      this.playTone(1240 * pitchVar, 290 * pitchVar, 0.07, 'square', 0.028, 0, 0.003, 0.18);
+      // Massive monstrous whip-wind FWOOOOSH + feral rip!
+      this.whoosh(0.3, 1180 * v, 3900 * v, 0.23, 0, 0.28, true);
+      this.tone('sawtooth', 148 * v, 48, 0.22, 0.09, 0.02, 0.015, 0.2, 980);
       return;
     }
-    // Crisp Donghua katana air-cut + shimmering steel sing + subtle low wind punch
-    this.playNoise(0.115, 'bandpass', 2100 * pitchVar, 490 * pitchVar, 1.35, 0.078, 0, 0.22);
-    this.playTone(680 * pitchVar, 180 * pitchVar, 0.105, 'sawtooth', 0.036, 0, 0.003, 0.15);
-    this.playTone(1780 * pitchVar, 960 * pitchVar, 0.08, 'sine', 0.028, 0, 0.003, 0.26);
-    this.playTone(155 * pitchVar, 62, 0.075, 'triangle', 0.038, 0, 0.003, 0.1);
+    // Signature Anime / Donghua Katana: sweeping wind arc WOOOOSH -> crisp cold-steel glint!
+    this.whoosh(0.26, 1550 * v, 5000 * v, 0.22, 0, 0.26, true);
+    this.steelRing(2850 * v, 0.13, 0.028, 0.04, 0.28);
   }
 
   public shoot(pitchVar = 1, style: ShootSoundStyle = 'ofuda') {
-    if (!this.canPlay(`shoot_${style}`, 50)) return;
+    if (!this.canPlay(`shoot_${style}`, 60)) return;
+    const v = pitchVar * this.j(0.06);
+
     if (style === 'beam') {
-      // Grand crystalline beam charge + piercing harmonic sweep + hall bloom
-      this.playNoise(0.3, 'bandpass', 1100 * pitchVar, 3800 * pitchVar, 2.2, 0.078, 0, 0.42);
-      this.playTone(196 * pitchVar, 784 * pitchVar, 0.16, 'sawtooth', 0.048, 0, 0.006, 0.35);
-      this.playTone(1174.66 * pitchVar, 440 * pitchVar, 0.36, 'triangle', 0.064, 0.025, 0.006, 0.5);
-      this.playSubBoom(160, 62, 0.2, 0.065, 0.02, 0.2);
+      // Sweeping charge whoosh into roaring energy beam!
+      this.whoosh(0.28, 1450 * v, 4400 * v, 0.16, 0, 0.3, true);
+      this.noise('brown', 0.34, 'lowpass', 920 * v, 480, 180, 0.6, 0.17, 0.02, 0.015, 0.28);
+      this.brassChord([146.83 * v], 0.3, 0.078, 0.02, 0.02, 3200);
       return;
     }
     if (style === 'bow') {
-      // Taut bowstring pluck + whistling arrow air release
-      this.playTone(460 * pitchVar, 155 * pitchVar, 0.11, 'triangle', 0.066, 0, 0.003, 0.2);
-      this.playNoise(0.1, 'highpass', 1500 * pitchVar, 3600 * pitchVar, 1.3, 0.052, 0, 0.18);
+      // Taut bowstring pluck + long flying arrow wind FWSSSHH!
+      this.tone('triangle', 265 * v, 98, 0.09, 0.11, 0, 0.002, 0.12, 1600);
+      this.whoosh(0.18, 1750 * v, 5200 * v, 0.15, 0.008, 0.2, false);
       return;
     }
     if (style === 'shuriken') {
-      // Razor metallic flick zip + high steel glint
-      this.playNoise(0.065, 'bandpass', 3400 * pitchVar, 1300 * pitchVar, 2.6, 0.058, 0, 0.14);
-      this.playTone(1580 * pitchVar, 520 * pitchVar, 0.075, 'sine', 0.042, 0, 0.003, 0.18);
+      // Tight spinning SWISH!
+      this.whoosh(0.14, 2100 * v, 5800 * v, 0.14, 0, 0.16, false);
+      this.steelRing(3400 * v, 0.075, 0.024, 0.01, 0.18);
       return;
     }
     if (style === 'blade') {
-      // Gate of Babylon golden shimmer launch
-      this.playTone(987.77 * pitchVar, 1567.98 * pitchVar, 0.11, 'triangle', 0.048, 0, 0.004, 0.32);
-      this.playTone(1479.98 * pitchVar, 1975.53 * pitchVar, 0.09, 'sine', 0.032, 0.015, 0.004, 0.35);
-      this.playNoise(0.07, 'highpass', 2400, 1200, 1.2, 0.042, 0, 0.2);
+      // Flying sword-qi arc WOOOSH—shing!
+      this.whoosh(0.22, 1680 * v, 5100 * v, 0.17, 0, 0.26, true);
+      this.steelRing(2700 * v, 0.18, 0.038, 0.025, 0.34);
       return;
     }
-    // Ofuda silky paper flutter + sacred spirit chime
-    this.playNoise(0.075, 'bandpass', 2200 * pitchVar, 980 * pitchVar, 1.8, 0.044, 0, 0.18);
-    this.playTone(783.99 * pitchVar, 587.33 * pitchVar, 0.095, 'sine', 0.044, 0, 0.004, 0.25);
-  }
-
-  public thunder() {
-    if (!this.canPlay('thunder', 95)) return;
-    // Sky-splitting crack + rolling low rumble + huge hall echo
-    this.playNoise(0.46, 'lowpass', 3200, 140, 0.9, 0.145, 0, 0.65);
-    this.playSubBoom(155, 34, 0.52, 0.135, 0, 0.45);
-    this.playTone(2150, 380, 0.095, 'square', 0.038, 0, 0.002, 0.4);
-    this.playTone(135, 42, 0.42, 'sawtooth', 0.075, 0.02, 0.006, 0.5);
-  }
-
-  public meteorImpact() {
-    if (!this.canPlay('meteor', 85)) return;
-    // Seismic crater slam + molten roar + bright shatter glint
-    this.playSubBoom(195, 36, 0.48, 0.15, 0, 0.55);
-    this.playNoise(0.42, 'lowpass', 1800, 110, 1.1, 0.135, 0, 0.6);
-    this.playTone(1318.51, 520, 0.22, 'sine', 0.044, 0.01, 0.004, 0.45);
-  }
-
-  public sakuraBurst() {
-    if (!this.canPlay('sakura', 110)) return;
-    // Luminous Donghua koto/harp flourish + silk wind shimmer in temple hall
-    const chord = [587.33, 783.99, 987.77, 1174.66, 1567.98];
-    this.playChord(chord, 0.42, 'sine', 0.044, 0.032, 0, 0.68);
-    this.playNoise(0.28, 'bandpass', 3100, 1200, 1.4, 0.046, 0, 0.52);
-    this.playSubBoom(196, 98, 0.24, 0.06, 0, 0.25);
-  }
-
-  public voidImplode() {
-    if (!this.canPlay('void', 130)) return;
-    // Dramatic gravity suck -> singularity snap -> deep cosmic rumble
-    this.playTone(64, 240, 0.2, 'sine', 0.088, 0, 0.008, 0.4);
-    this.playNoise(0.38, 'bandpass', 220, 2400, 2.4, 0.075, 0.04, 0.58);
-    this.playSubBoom(240, 32, 0.58, 0.15, 0.09, 0.72);
-    this.playTone(290, 48, 0.46, 'sawtooth', 0.072, 0.08, 0.006, 0.62);
+    // Spirit talisman silky SWOOSH!
+    this.whoosh(0.16, 1500 * v, 3800 * v, 0.12, 0, 0.2, false);
   }
 
   public hit(isCrit: boolean) {
-    const now = performance.now();
-    if (now - this.lastHitMs < 420) this.hitChain = Math.min(10, this.hitChain + 1);
-    else this.hitChain = 0;
-    this.lastHitMs = now;
-
-    if (!this.canPlay(isCrit ? 'crit' : 'hit', isCrit ? 48 : 42)) return;
+    if (!this.canPlay(isCrit ? 'crit' : 'hit', isCrit ? 52 : 44)) return;
+    const v = this.j(0.08);
 
     if (isCrit) {
-      // High-impact anime CRIT: punchy sub-thump + steel spark + star chime + subtle hall ring
-      const rise = 1 + Math.min(0.28, this.hitChain * 0.024);
-      this.playSubBoom(178, 46, 0.2, 0.12, 0, 0.18);
-      this.playNoise(0.065, 'highpass', 1700, 3800, 1.5, 0.074, 0, 0.22);
-      this.playTone(1174.66 * rise, 1567.98 * rise, 0.16, 'sine', 0.065, 0, 0.003, 0.34);
-      this.playTone(1760 * rise, 987.77 * rise, 0.11, 'square', 0.024, 0, 0.003, 0.24);
+      // Crisp AAA CRIT: sharp bright steel bite + fat clean sub-punch!
+      this.noise('white', 0.065, 'highpass', 1900 * v, 3600 * v, 1200, 0.6, 0.18, 0, 0.001, 0.18);
+      this.subPunch(145 * v, 36, 0.22, 0.25, 0, 0.16);
+      this.steelRing(3150 * v, 0.16, 0.042, 0, 0.28);
     } else {
-      const jitter = 0.94 + Math.random() * 0.12;
-      this.playTone(240 * jitter, 82 * jitter, 0.065, 'triangle', 0.06, 0, 0.003, 0.05);
-      this.playNoise(0.036, 'bandpass', 1450 * jitter, 600, 1.5, 0.036, 0, 0.06);
+      // Grounded crisp contact snap + tight low body thud (NO mid-range bottle bonk!)
+      this.noise('white', 0.036, 'highpass', 1650 * v, 2400 * v, 900, 0.55, 0.11, 0, 0.001, 0.06);
+      this.tone('sine', 165 * v, 52, 0.068, 0.135, 0, 0.002, 0.04);
     }
   }
 
-  public kill(combo = 0) {
-    const now = performance.now();
-    if (now - this.lastKillMs < 650) this.killChain = Math.min(PENTATONIC_HZ.length - 1, this.killChain + 1);
-    else this.killChain = 0;
-    this.lastKillMs = now;
-
-    if (!this.canPlay('kill', 42)) return;
-
-    const idx = Math.min(PENTATONIC_HZ.length - 1, Math.max(0, 2 + (this.killChain % 10)));
-    const hz = PENTATONIC_HZ[idx];
-    this.playTone(hz * 0.95, hz * 1.12, 0.12, 'sine', 0.056, 0, 0.003, 0.22);
-    this.playTone(190, 60, 0.085, 'triangle', 0.048, 0, 0.003, 0.08);
-
-    if (combo > 0 && combo % 10 === 0) {
-      this.playTone(1174.66, 1174.66, 0.3, 'sine', 0.062, 0, 0.004, 0.48);
-      this.playTone(1567.98, 1760, 0.28, 'triangle', 0.044, 0.042, 0.004, 0.48);
-    }
+  public kill(_combo = 0) {
+    if (!this.canPlay('kill', 50)) return;
+    const v = this.j(0.09);
+    // Clean crisp slash-dissipate exhale
+    this.noise('white', 0.11, 'highpass', 1900 * v, 1100, 650, 0.55, 0.085, 0, 0.002, 0.16);
+    this.tone('sine', 135 * v, 44, 0.11, 0.12, 0, 0.002, 0.08);
   }
 
   public dash() {
-    if (!this.canPlay('dash', 72)) return;
-    this.playNoise(0.19, 'bandpass', 540, 2600, 1.4, 0.088, 0, 0.26);
-    this.playTone(260, 960, 0.14, 'sine', 0.058, 0, 0.004, 0.24);
-    this.playSubBoom(140, 56, 0.16, 0.065, 0, 0.15);
+    if (!this.canPlay('dash', 75)) return;
+    const v = this.j(0.06);
+    // Anime Shunpo flash-step dramatic FWUUUSH!
+    this.whoosh(0.28, 1450 * v, 4600 * v, 0.21, 0, 0.26, true);
   }
 
-  public pickup(kind: 'xp' | 'coin' | 'heal' | 'magnet' | 'bomb' | 'chest' = 'xp') {
-    const now = performance.now();
-    if (now - this.lastPickupMs < 420) this.pickupChain = Math.min(PENTATONIC_HZ.length - 1, this.pickupChain + 1);
-    else this.pickupChain = 0;
-    this.lastPickupMs = now;
+  public thunder() {
+    if (!this.canPlay('thunder', 110)) return;
+    // Instant whip-crack white noise -> secondary crackle -> rolling brown thunder rumble!
+    this.noise('white', 0.085, 'highpass', 1400, 2200, 700, 0.55, 0.24, 0, 0.001, 0.35);
+    this.noise('white', 0.16, 'highpass', 950, 1500, 400, 0.55, 0.15, 0.045, 0.003, 0.42);
+    this.subPunch(125, 28, 0.72, 0.28, 0.01, 0.45);
+    this.noise('brown', 0.95, 'lowpass', 680, 320, 85, 0.6, 0.24, 0.06, 0.03, 0.55);
+    this.noise('brown', 0.65, 'lowpass', 420, 210, 75, 0.6, 0.15, 0.32, 0.08, 0.55);
+  }
 
+  public meteorImpact() {
+    if (!this.canPlay('meteor', 100)) return;
+    // Heavy debris crack + roaring fire hiss + deep earth-shaking sub-boom!
+    this.noise('white', 0.24, 'highpass', 1200, 2200, 620, 0.55, 0.17, 0, 0.002, 0.36);
+    this.subPunch(152, 28, 0.64, 0.3, 0, 0.45);
+    this.noise('brown', 0.68, 'lowpass', 880, 280, 85, 0.6, 0.22, 0.02, 0.008, 0.48);
+  }
+
+  public sakuraBurst() {
+    if (!this.canPlay('sakura', 140)) return;
+    // Silky breeze shimmer + delicate high crystalline petals
+    this.noise('white', 0.36, 'highpass', 2200, 3400, 1600, 0.55, 0.095, 0, 0.025, 0.48);
+    this.steelRing(2349.32, 0.34, 0.028, 0.02, 0.5);
+    this.steelRing(1760.0, 0.36, 0.024, 0.07, 0.5);
+  }
+
+  public voidImplode() {
+    if (!this.canPlay('void', 160)) return;
+    // Clean rising vacuum rush -> sharp white flash snap -> colossal sub-drop!
+    this.noise('pink', 0.22, 'lowpass', 240, 2800, 3600, 0.65, 0.15, 0, 0.04, 0.25);
+    this.tone('sawtooth', 55, 190, 0.22, 0.09, 0, 0.04, 0.2, 1600);
+    this.noise('white', 0.18, 'highpass', 1800, 2600, 800, 0.55, 0.19, 0.21, 0.002, 0.45);
+    this.subPunch(175, 24, 0.8, 0.32, 0.21, 0.52);
+  }
+
+  // =====================================================================
+  //                   PICKUPS, PROGRESSION & UI FOLEY
+  // =====================================================================
+
+  public pickup(kind: 'xp' | 'coin' | 'heal' | 'magnet' | 'bomb' | 'chest' = 'xp') {
     if (kind === 'magnet') {
-      this.playTone(587.33, 1760, 0.34, 'sine', 0.075, 0, 0.005, 0.5);
-      this.playTone(880, 1318.51, 0.28, 'triangle', 0.048, 0.05, 0.005, 0.48);
+      if (!this.canPlay('pickup_mag', 180)) return;
+      this.noise('white', 0.32, 'highpass', 1200, 3400, 2400, 0.6, 0.11, 0, 0.025, 0.32);
+      this.tone('sine', 120, 240, 0.3, 0.09, 0, 0.02, 0.25);
       return;
     }
     if (kind === 'heal') {
-      this.playChord([523.25, 659.25, 783.99, 1046.5], 0.3, 'sine', 0.054, 0.045, 0, 0.52);
+      if (!this.canPlay('pickup_heal', 180)) return;
+      this.brassChord([293.66, 440.0], 0.55, 0.062, 0, 0.055, 2200);
+      this.noise('white', 0.28, 'highpass', 2800, 3800, 2000, 0.5, 0.055, 0, 0.04, 0.42);
       return;
     }
     if (kind === 'bomb') {
       this.thunder();
-      this.playSubBoom(110, 30, 0.62, 0.16, 0.02, 0.65);
+      this.subPunch(115, 24, 0.88, 0.34, 0.02, 0.52);
       return;
     }
-
-    if (!this.canPlay('pickup', 38)) return;
-
-    const baseIdx = kind === 'coin' ? 6 : 4;
-    const idx = Math.min(PENTATONIC_HZ.length - 1, baseIdx + (this.pickupChain % 8));
-    const hz = PENTATONIC_HZ[idx];
-    this.playTone(hz, hz * 1.05, 0.095, 'sine', kind === 'coin' ? 0.048 : 0.038, 0, 0.003, 0.12);
     if (kind === 'coin') {
-      this.playTone(hz * 1.5, hz * 1.52, 0.085, 'triangle', 0.028, 0.018, 0.003, 0.18);
+      if (!this.canPlay('pickup_coin', 48)) return;
+      // Clean sparkling gold coin chink (very bright, crisp metallic!)
+      this.coinStep = (this.coinStep + 1) % 3;
+      const base = 3950 + this.coinStep * 180 + (Math.random() * 140 - 70);
+      this.tone('sine', base, base, 0.1, 0.032, 0, 0.001, 0.22);
+      this.tone('sine', base * 1.48, base * 1.48, 0.085, 0.02, 0.012, 0.001, 0.22);
+      return;
     }
-    if (this.pickupChain > 0 && this.pickupChain % 6 === 0) {
-      this.playTone(hz * 2, hz * 2, 0.18, 'sine', 0.036, 0, 0.004, 0.36);
-    }
-  }
-
-  public chestOpen() {
-    this.playTaiko(104, 0.12, 0, 0.42);
-    this.playTone(293.66, 587.33, 0.28, 'triangle', 0.06, 0, 0.006, 0.45);
-    this.playChord([587.33, 739.99, 880, 1174.66, 1318.51, 1760], 0.52, 'triangle', 0.066, 0.048, 0.11, 0.68);
-    this.playGong(293.66, 1.15, 0.048, 0.18);
-  }
-
-  public levelUp() {
-    // Grand ascending Japanese heroic fanfare + warm taiko bloom + celestial sparkle
-    this.playTaiko(118, 0.135, 0, 0.48);
-    const notes = [587.33, 659.25, 880, 1174.66, 1318.51];
-    notes.forEach((n, i) => {
-      this.playTone(n, n * 1.015, 0.38, 'triangle', 0.072, i * 0.052, 0.005, 0.58);
-      if (i === notes.length - 1) {
-        this.playTone(n * 1.5, n * 1.5, 0.58, 'sine', 0.052, i * 0.052 + 0.03, 0.006, 0.72);
-      }
-    });
-  }
-
-  public evolve() {
-    // Dramatic bass drop -> thunderous taiko -> mythic shrine gong & soaring chord!
-    this.playNoise(0.32, 'bandpass', 360, 2900, 1.9, 0.09, 0, 0.55);
-    this.playSubBoom(125, 34, 0.62, 0.16, 0, 0.6);
-    this.playTaiko(88, 0.15, 0.12, 0.58);
-    this.playGong(220, 1.45, 0.062, 0.16);
-    this.playChord([440, 587.33, 880, 1174.66, 1760], 0.72, 'triangle', 0.066, 0.052, 0.14, 0.78);
+    if (!this.canPlay('pickup_xp', 75)) return;
+    // Whisper-soft airy crystal shimmer (clean & non-fatiguing)
+    const f = 1480 * this.j(0.08);
+    this.tone('sine', f, f * 1.18, 0.075, 0.022, 0, 0.006, 0.18);
   }
 
   public cardPick() {
-    this.playTone(659.25, 987.77, 0.11, 'triangle', 0.06, 0, 0.004, 0.28);
-    this.playTone(1318.51, 1318.51, 0.18, 'sine', 0.046, 0.042, 0.004, 0.38);
+    this.noise('white', 0.04, 'highpass', 2200, 1600, 1100, 0.55, 0.08, 0, 0.001, 0.18);
+    this.steelRing(2200, 0.2, 0.034, 0.01, 0.36);
   }
 
-  // --- Grand Signature Ultimates ---
+  public chestOpen() {
+    // Crisp latch click -> heavy taiko -> radiant heroic brass chord + shimmering bell!
+    this.noise('white', 0.045, 'highpass', 1800, 1200, 800, 0.55, 0.12, 0, 0.001, 0.2);
+    this.taiko(92, 0.24, 0.04, 0.4);
+    this.brassChord([293.66, 440.0, 587.33], 0.95, 0.072, 0.09, 0.06, 3000);
+    this.templeBell(587.33, 1.35, 0.048, 0.12);
+    this.noise('white', 0.28, 'highpass', 3200, 4400, 2600, 0.55, 0.065, 0.1, 0.02, 0.45);
+  }
+
+  public levelUp() {
+    this.taiko(88, 0.28, 0, 0.44);
+    this.brassChord([146.83, 220.0, 293.66], 0.95, 0.082, 0.03, 0.06, 2800);
+    this.templeBell(587.33, 1.25, 0.044, 0.07);
+    this.steelRing(2349.32, 0.38, 0.036, 0.09, 0.44);
+  }
+
+  public evolve() {
+    this.noise('white', 0.3, 'highpass', 1200, 4200, 2800, 0.6, 0.14, 0, 0.05, 0.38);
+    this.subPunch(138, 26, 0.85, 0.32, 0.22, 0.52);
+    this.taiko(76, 0.3, 0.23, 0.5);
+    this.templeBell(293.66, 2.0, 0.075, 0.24);
+    this.brassChord([146.83, 220.0, 329.63], 1.35, 0.09, 0.25, 0.08, 3400);
+    this.steelRing(2650, 0.52, 0.048, 0.26, 0.52);
+  }
+
+  // =====================================================================
+  //                   GRAND SIGNATURE ANIME ULTIMATES
+  // =====================================================================
 
   public ultimate(ultId?: string) {
     switch (ultId) {
       case 'malevolent_shrine': {
-        // Dark shrine gong + thunderous taiko + menacing low brass + slicing wind storm
-        this.playGong(110, 1.5, 0.085, 0);
-        this.playTaiko(78, 0.17, 0, 0.62);
-        this.playTone(98, 65.41, 1.0, 'sawtooth', 0.065, 0.05, 0.08, 0.65);
-        this.playNoise(0.5, 'bandpass', 3200, 480, 1.8, 0.12, 0.06, 0.55);
-        this.playTone(1240, 260, 0.22, 'square', 0.04, 0.12, 0.004, 0.45);
-        this.playTone(1580, 320, 0.2, 'square', 0.036, 0.22, 0.004, 0.45);
+        this.templeBell(110.0, 2.2, 0.105, 0);
+        this.taiko(70, 0.32, 0, 0.52);
+        this.brassChord([73.42, 110.0], 1.5, 0.11, 0.04, 0.09, 2200);
+        // Razor flurry of bright wide-spectrum slash cuts!
+        this.noise('white', 0.18, 'highpass', 1800, 4400, 1200, 0.6, 0.18, 0.08, 0.005, 0.38);
+        this.noise('white', 0.16, 'highpass', 2200, 4800, 1400, 0.6, 0.16, 0.22, 0.005, 0.38);
+        this.steelRing(2950, 0.24, 0.048, 0.1, 0.42);
         return;
       }
       case 'infinite_void_purple': {
-        // Gravity inhale -> crystalline singularity snap -> colossal cosmic sub-boom!
-        this.playTone(72, 340, 0.26, 'sine', 0.095, 0, 0.01, 0.5);
-        this.playNoise(0.32, 'bandpass', 260, 3400, 2.6, 0.088, 0, 0.55);
-        this.playSubBoom(220, 28, 0.92, 0.18, 0.18, 0.85);
-        this.playGong(196, 1.4, 0.065, 0.19);
-        this.playChord([587.33, 880, 1318.51, 1760], 0.68, 'sine', 0.05, 0.025, 0.2, 0.85);
+        this.noise('pink', 0.28, 'lowpass', 220, 3200, 4400, 0.65, 0.18, 0, 0.05, 0.28);
+        this.tone('sawtooth', 58, 220, 0.28, 0.1, 0, 0.05, 0.22, 1800);
+        this.noise('white', 0.36, 'highpass', 1400, 3200, 880, 0.55, 0.24, 0.26, 0.003, 0.55);
+        this.subPunch(185, 22, 1.1, 0.36, 0.26, 0.62);
+        this.brassChord([110.0, 164.81], 1.25, 0.09, 0.28, 0.08, 2800);
         return;
       }
       case 'excalibur_starfall': {
-        // Radiant heavenly brass/harp fanfare + colossal golden beam roar + temple bell
-        this.playTaiko(98, 0.16, 0, 0.6);
-        this.playChord([293.66, 440, 587.33, 880], 0.95, 'sawtooth', 0.038, 0.03, 0.02, 0.72);
-        this.playChord([587.33, 880, 1174.66, 1760], 0.85, 'triangle', 0.058, 0.045, 0.09, 0.8);
-        this.playNoise(0.55, 'lowpass', 2800, 260, 1.0, 0.12, 0.06, 0.65);
-        this.playSubBoom(150, 38, 0.72, 0.15, 0.06, 0.65);
+        this.taiko(80, 0.3, 0, 0.48);
+        this.subPunch(145, 28, 0.9, 0.3, 0.03, 0.48);
+        this.noise('white', 0.65, 'highpass', 1600, 3800, 1100, 0.55, 0.2, 0.04, 0.015, 0.52);
+        this.brassChord([146.83, 220.0, 293.66], 1.45, 0.095, 0.06, 0.08, 3600);
+        this.steelRing(3200, 0.45, 0.048, 0.09, 0.5);
         return;
       }
       case 'shinra_bankai': {
-        // Blazing phoenix-flame eruption + solemn shrine gong + heroic sakura chord
-        this.playGong(146.83, 1.45, 0.075, 0);
-        this.playNoise(0.55, 'bandpass', 2400, 320, 1.1, 0.135, 0.02, 0.62);
-        this.playSubBoom(140, 34, 0.76, 0.16, 0.02, 0.68);
-        this.playChord([587.33, 783.99, 987.77, 1318.51, 1567.98], 0.68, 'triangle', 0.052, 0.036, 0.1, 0.78);
+        this.templeBell(146.83, 2.0, 0.095, 0);
+        this.noise('white', 0.55, 'highpass', 1400, 3600, 950, 0.55, 0.18, 0.03, 0.015, 0.48);
+        this.noise('brown', 0.72, 'lowpass', 950, 360, 110, 0.6, 0.22, 0.03, 0.02, 0.5);
+        this.steelRing(2750, 0.38, 0.052, 0.05, 0.48);
+        this.brassChord([146.83, 220.0], 1.25, 0.088, 0.08, 0.1, 2800);
         return;
       }
       default: {
-        // Tsukuyomi Cleave: razor steel draw + moonlight sub-drop + grand crescent slash + chime
-        this.playSubBoom(148, 34, 0.78, 0.165, 0, 0.68);
-        this.playNoise(0.48, 'lowpass', 2600, 220, 1.0, 0.13, 0, 0.62);
-        this.playTone(980, 210, 0.42, 'square', 0.04, 0.01, 0.004, 0.48);
-        this.playGong(220, 1.3, 0.058, 0.05);
-        this.playChord([587.33, 880, 1174.66, 1567.98], 0.56, 'triangle', 0.056, 0.042, 0.06, 0.75);
+        // Tsukuyomi Cleave: razor steel draw + crisp white air rip + deep moon-drop boom!
+        this.steelRing(2950, 0.32, 0.058, 0, 0.45);
+        this.noise('white', 0.36, 'bandpass', 900, 4600, 1000, 0.6, 0.22, 0.025, 0.005, 0.42);
+        this.subPunch(152, 26, 0.95, 0.34, 0.04, 0.52);
+        this.templeBell(220.0, 1.8, 0.078, 0.06);
+        this.brassChord([146.83, 220.0], 1.1, 0.082, 0.07, 0.08, 2800);
       }
     }
   }
 
-  // --- Pet Signature Audio (Kyubi, Wyvern, Shenron, Suzaku, etc.) ---
+  // =====================================================================
+  //                  PET SIGNATURE CINEMATIC AUDIO
+  // =====================================================================
 
   public petAttack(kind: PetSoundKind) {
     if (kind === 'bijudama') {
-      if (!this.canPlay('pet_biju', 220)) return;
-      // Colossal Tailed-Beast Bomb: chakra gather -> seismic explosion -> flame tail
-      this.playTone(110, 440, 0.12, 'sine', 0.075, 0, 0.008, 0.45);
-      this.playSubBoom(160, 28, 0.74, 0.175, 0.07, 0.78);
-      this.playNoise(0.52, 'lowpass', 2400, 120, 1.0, 0.15, 0.07, 0.68);
-      this.playGong(164.81, 0.95, 0.045, 0.08);
+      if (!this.canPlay('pet_biju', 240)) return;
+      // Colossal Bijudama: chakra suction -> nuclear white crack -> deep earth-shaking rumble!
+      this.noise('pink', 0.15, 'lowpass', 300, 2600, 3200, 0.65, 0.14, 0, 0.02, 0.22);
+      this.noise('white', 0.32, 'highpass', 1200, 2600, 720, 0.55, 0.2, 0.11, 0.003, 0.46);
+      this.subPunch(160, 24, 0.92, 0.34, 0.11, 0.55);
+      this.noise('brown', 0.72, 'lowpass', 780, 260, 85, 0.6, 0.22, 0.13, 0.02, 0.52);
       return;
     }
     if (kind === 'wyvern') {
-      if (!this.canPlay('pet_wyvern', 220)) return;
-      // Fierce dragon roar + heavy magma meteor slam
-      this.playTone(220, 74, 0.4, 'sawtooth', 0.072, 0, 0.015, 0.58);
-      this.playSubBoom(155, 34, 0.56, 0.145, 0.05, 0.62);
-      this.playNoise(0.45, 'bandpass', 1800, 200, 1.2, 0.125, 0.02, 0.6);
+      if (!this.canPlay('pet_wyvern', 240)) return;
+      // Fierce open dragon roar + fiery blast crack!
+      this.tone('sawtooth', 125, 58, 0.52, 0.12, 0, 0.025, 0.38, 1900);
+      this.noise('white', 0.36, 'highpass', 950, 2200, 620, 0.55, 0.14, 0.02, 0.015, 0.38);
+      this.subPunch(145, 30, 0.62, 0.26, 0.06, 0.44);
       return;
     }
     if (kind === 'dragon') {
       if (!this.canPlay('pet_dragon', 240)) return;
-      // Celestial Shenron thunder-beam + harmonic chime
-      this.playNoise(0.32, 'bandpass', 900, 3200, 2.0, 0.08, 0, 0.48);
-      this.playTone(392, 783.99, 0.28, 'triangle', 0.058, 0, 0.008, 0.52);
-      this.playTone(1174.66, 880, 0.34, 'sine', 0.048, 0.04, 0.008, 0.58);
+      this.noise('white', 0.26, 'highpass', 1800, 3400, 1200, 0.58, 0.13, 0, 0.006, 0.32);
+      this.brassChord([196.0], 0.42, 0.065, 0, 0.03, 2800);
+      this.subPunch(130, 42, 0.38, 0.18, 0, 0.26);
       return;
     }
     if (kind === 'phoenix') {
       if (!this.canPlay('pet_phoenix', 240)) return;
-      // Blazing Suzaku wing-flare + warm healing harp chord
-      this.playNoise(0.28, 'bandpass', 2600, 900, 1.4, 0.068, 0, 0.48);
-      this.playChord([587.33, 880, 1174.66, 1567.98], 0.44, 'sine', 0.044, 0.032, 0.01, 0.62);
+      // Bright blazing wing flare!
+      this.noise('white', 0.34, 'highpass', 1400, 3400, 1100, 0.55, 0.13, 0, 0.012, 0.38);
+      this.brassChord([293.66], 0.48, 0.055, 0.02, 0.05, 2400);
       return;
     }
     if (kind === 'heavy') {
-      if (!this.canPlay('pet_heavy', 180)) return;
-      this.playNoise(0.18, 'bandpass', 2100, 480, 1.6, 0.072, 0, 0.32);
-      this.playSubBoom(165, 58, 0.24, 0.082, 0, 0.28);
+      if (!this.canPlay('pet_heavy', 190)) return;
+      this.noise('white', 0.14, 'highpass', 1400, 2800, 900, 0.58, 0.11, 0, 0.003, 0.22);
+      this.subPunch(138, 42, 0.26, 0.18, 0, 0.18);
       return;
     }
-    if (!this.canPlay('pet_light', 220)) return;
-    this.playTone(783.99, 1174.66, 0.1, 'sine', 0.034, 0, 0.004, 0.22);
+    if (!this.canPlay('pet_light', 230)) return;
+    this.noise('white', 0.065, 'highpass', 2200, 3200, 1500, 0.55, 0.06, 0, 0.002, 0.14);
   }
 
-  // --- Boss, Curse & Endless Event Drama ---
+  // =====================================================================
+  //               BOSS, CURSE, EVENT & DEFENSE DRAMA
+  // =====================================================================
 
   public curseActivate() {
-    if (!this.canPlay('curse', 250)) return;
-    // Ominous shrine gong + crimson sub-boom + eerie dissonant chime
-    this.playGong(123.47, 1.35, 0.078, 0);
-    this.playTaiko(76, 0.145, 0, 0.55);
-    this.playTone(233.08, 220, 0.65, 'sawtooth', 0.045, 0.08, 0.06, 0.62);
-    this.playTone(622.25, 587.33, 0.45, 'triangle', 0.04, 0.12, 0.02, 0.68);
+    if (!this.canPlay('curse', 260)) return;
+    this.taiko(68, 0.3, 0, 0.5);
+    this.templeBell(110.0, 2.0, 0.095, 0.02);
+    this.brassChord([82.41, 116.54], 1.15, 0.088, 0.06, 0.08, 1900);
   }
 
   public eventStart(eventType?: string) {
-    if (!this.canPlay('event_start', 300)) return;
+    if (!this.canPlay('event_start', 320)) return;
     if (eventType === 'treasure_rush') {
-      this.playTaiko(116, 0.13, 0, 0.48);
-      this.playChord([587.33, 880, 1174.66, 1479.98, 1760], 0.55, 'triangle', 0.06, 0.045, 0.06, 0.68);
+      this.taiko(100, 0.24, 0, 0.4);
+      this.steelRing(3200, 0.36, 0.044, 0.04, 0.45);
+      this.brassChord([293.66, 440.0], 0.85, 0.068, 0.07, 0.06, 2800);
       return;
     }
     if (eventType === 'spirit_overload') {
-      this.playNoise(0.32, 'bandpass', 500, 3200, 2.0, 0.075, 0, 0.58);
-      this.playChord([440, 659.25, 987.77, 1318.51], 0.62, 'sine', 0.056, 0.04, 0.05, 0.72);
+      this.noise('white', 0.38, 'highpass', 1200, 3800, 2200, 0.58, 0.12, 0, 0.03, 0.42);
+      this.brassChord([220.0, 329.63], 0.9, 0.072, 0.05, 0.07, 2900);
       return;
     }
-    // Blood Moon Frenzy / Elite Ambush: dramatic twin war taiko + dark horn
-    this.playTaiko(82, 0.16, 0, 0.58);
-    this.playTaiko(74, 0.15, 0.22, 0.58);
-    this.playTone(110, 98, 0.85, 'sawtooth', 0.052, 0.12, 0.1, 0.62);
-    this.playTone(164.81, 146.83, 0.78, 'sawtooth', 0.036, 0.15, 0.1, 0.62);
+    this.taiko(76, 0.3, 0, 0.48);
+    this.taiko(66, 0.28, 0.24, 0.5);
+    this.brassChord([82.41, 123.47], 1.25, 0.092, 0.1, 0.1, 2200);
   }
 
   public bossSpawn() {
-    // Menacing double war Taiko + deep temple Gong + low brass horn!
-    this.playTaiko(82, 0.175, 0, 0.65);
-    this.playTaiko(68, 0.165, 0.24, 0.68);
-    this.playGong(110, 1.5, 0.072, 0.1);
-    this.playTone(110, 82.41, 1.05, 'sawtooth', 0.064, 0.12, 0.14, 0.62);
-    this.playTone(164.81, 123.47, 0.96, 'sawtooth', 0.04, 0.16, 0.14, 0.62);
+    this.taiko(72, 0.32, 0, 0.52);
+    this.taiko(62, 0.3, 0.26, 0.55);
+    this.templeBell(98.0, 2.3, 0.095, 0.08);
+    this.brassChord([73.42, 110.0], 1.75, 0.11, 0.1, 0.14, 2400);
+    this.noise('brown', 1.15, 'lowpass', 420, 180, 75, 0.6, 0.16, 0.08, 0.1, 0.55);
   }
 
   public playerHurt() {
     if (!this.canPlay('hurt', 110)) return;
-    this.playNoise(0.16, 'lowpass', 980, 160, 1.4, 0.105, 0, 0.24);
-    this.playTone(215, 52, 0.24, 'sawtooth', 0.105, 0, 0.004, 0.2);
-    this.playSubBoom(100, 38, 0.22, 0.11, 0, 0.18);
+    this.subPunch(115, 34, 0.26, 0.25, 0, 0.14);
+    this.noise('white', 0.095, 'highpass', 1200, 800, 480, 0.55, 0.15, 0, 0.001, 0.14);
   }
 
   public perfectDodge() {
-    if (!this.canPlay('perfect_dodge', 170)) return;
-    // Crisp crystalline time-slip shimmer bell + airy dash slip
-    this.playTone(880, 1760, 0.22, 'sine', 0.072, 0, 0.004, 0.52);
-    this.playTone(1318.51, 1975.53, 0.26, 'triangle', 0.052, 0.032, 0.004, 0.56);
-    this.playNoise(0.15, 'highpass', 2200, 4400, 1.4, 0.05, 0, 0.35);
+    if (!this.canPlay('perfect_dodge', 180)) return;
+    this.noise('white', 0.22, 'lowpass', 4800, 1200, 360, 0.6, 0.14, 0, 0.006, 0.38);
+    this.subPunch(125, 36, 0.26, 0.15, 0, 0.26);
+    this.steelRing(2950, 0.26, 0.044, 0.01, 0.42);
   }
 
   public comboMilestone(combo: number) {
-    if (!this.canPlay('combo_milestone', 380)) return;
-    const lift = combo >= 100 ? 1.18 : combo >= 50 ? 1.09 : 1.0;
-    this.playTaiko(126 * lift, 0.12, 0, 0.48);
-    this.playChord(
-      [587.33 * lift, 783.99 * lift, 1174.66 * lift, 1567.98 * lift],
-      0.34,
-      'triangle',
-      0.056,
-      0.038,
-      0.02,
-      0.56
-    );
+    if (!this.canPlay('combo_milestone', 420)) return;
+    const lift = combo >= 100 ? 1.12 : combo >= 50 ? 1.06 : 1.0;
+    this.taiko(94 * lift, 0.24, 0, 0.42);
+    this.brassChord([146.83 * lift, 220.0 * lift], 0.58, 0.072, 0.02, 0.03, 2800);
+    this.steelRing(2800 * lift, 0.24, 0.036, 0.02, 0.38);
   }
 
   public bossDefeat() {
-    // Massive celebratory taiko strike + gong + heroic shrine fanfare!
-    this.playTaiko(94, 0.175, 0, 0.68);
-    this.playSubBoom(110, 32, 0.72, 0.16, 0, 0.62);
-    this.playGong(196, 1.6, 0.068, 0.08);
-    const notes = [392, 493.88, 587.33, 783.99, 987.77, 1174.66];
-    notes.forEach((n, i) => {
-      this.playTone(n, n * 1.015, 0.54, 'triangle', 0.072, 0.08 + i * 0.066, 0.006, 0.68);
-      if (i >= 3) {
-        this.playTone(n * 1.5, n * 1.5, 0.58, 'sine', 0.042, 0.12 + i * 0.066, 0.006, 0.75);
-      }
-    });
+    this.noise('white', 0.36, 'highpass', 1200, 2800, 800, 0.55, 0.18, 0, 0.003, 0.48);
+    this.subPunch(140, 22, 1.1, 0.36, 0, 0.6);
+    this.taiko(76, 0.32, 0.08, 0.55);
+    this.templeBell(196.0, 2.4, 0.09, 0.1);
+    this.brassChord([146.83, 220.0, 293.66], 1.65, 0.095, 0.16, 0.11, 3200);
   }
 }
 
