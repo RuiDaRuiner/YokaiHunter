@@ -6,10 +6,12 @@ import {
   GHOSTS,
   META_UPGRADES,
   STAGES,
+  ULTIMATES,
   getBossByIndex,
   getCharacterById,
   getSkillById,
   getStageById,
+  getUltimateById,
   getWeaponById,
 } from './catalog';
 import {
@@ -27,6 +29,7 @@ import {
   getSkillCooldown,
   getSkillCount,
   getSkillDamage,
+  getThreatInfo,
   getWeaponCooldownAtLevel,
   getXpToNextLevel,
   loadSave,
@@ -40,19 +43,26 @@ import {
 import {
   computeOrbitSlot,
   drawAstralMeteor,
+  drawBankaiBlossomStorm,
+  drawBlackFlashStrike,
   drawBuildBackAura,
   drawCelestialRibbons,
   drawComboOverdriveAura,
   drawDomainNova,
+  drawExcaliburBeam,
   drawFoxfireOrb,
   drawGreatCleaveWave,
   drawHitSlashMark,
+  drawHollowPurpleCore,
+  drawJudgmentCutGrid,
   drawJudradjimPillar,
   drawKaguneBackTentacles,
   drawKaguneLash,
   drawMageHalo,
+  drawMalevolentShrineDomain,
   drawOrnateMagicCircle,
   drawPortalGate,
+  drawRasenShurikenOrb,
   drawRisingAuraWisps,
   drawSakugaEffect,
   drawSakuraDomain,
@@ -60,8 +70,11 @@ import {
   drawStarFlare,
   drawSumiSlash,
   drawTaperedCrescent,
+  drawTaperedRibbon,
+  drawTsukuyomiEclipse,
   drawTwinCrossSlash,
   drawVoidDomain,
+  drawWaterDragonWave,
   drawWeaponFamilyGroundAura,
   drawZoltraakBeam,
   getSakugaProfile,
@@ -78,6 +91,7 @@ import type {
   CharacterId,
   ChestReward,
   DraftChoice,
+  EndlessEventType,
   GamePhase,
   GhostDef,
   HudSkillState,
@@ -85,6 +99,7 @@ import type {
   PersistentSave,
   PlayerStatsSnapshot,
   StageDef,
+  UltimateId,
   WeaponDef,
   WeaponEffect,
   WorldData,
@@ -105,6 +120,7 @@ interface EnemyEntity {
   id: number;
   isBoss: boolean;
   isElite?: boolean;
+  isGolden?: boolean;
   ascension?: number;
   ghostDef?: GhostDef;
   bossDef?: BossDef;
@@ -155,7 +171,7 @@ interface ProjectileEntity {
   hitIds: Set<number>;
   returning: boolean;
   angle: number;
-  shape: 'ofuda' | 'shuriken' | 'arrow' | 'orb' | 'petal' | 'blade' | 'wave' | 'foxfire';
+  shape: 'ofuda' | 'shuriken' | 'arrow' | 'orb' | 'petal' | 'blade' | 'wave' | 'foxfire' | 'dragon' | 'rasen' | 'hollow_purple';
 }
 
 interface SlashVfx {
@@ -189,6 +205,12 @@ interface SlashVfx {
     | 'sumi_slash'
     | 'twin_cross'
     | 'spiral_lance'
+    | 'tsukuyomi_eclipse'
+    | 'black_flash'
+    | 'judgment_cut'
+    | 'malevolent_shrine'
+    | 'excalibur_beam'
+    | 'bankai_storm'
     | 'hit_mark';
   intensity?: number;
   fxStyle?: SakugaFxStyle;
@@ -263,6 +285,7 @@ interface LightningVfx {
   life: number;
   maxLife: number;
   color: string;
+  seed: number;
 }
 
 interface AfterimageVfx {
@@ -403,6 +426,10 @@ export class YokaiGameEngine {
   // Run metrics & Vampire Survivors systems
   private selectedCharacter: CharacterId = 'akari';
   private selectedStage = 1;
+  private selectedUltimate: UltimateId = 'tsukuyomi_cleave';
+  private shrineDomainWavesLeft = 0;
+  private shrineDomainTimer = 0;
+  private shrineDomainDmg = 0;
   private stageDef: StageDef = getStageById(1);
   private worldSeed = 20261220;
   private autoAttack = true;
@@ -428,7 +455,7 @@ export class YokaiGameEngine {
   private chestRewards: ChestReward[] = [];
   private rerollsLeft = 3;
   private spawnTimer = 0.6;
-  private pendingGhostSpawns: Array<{ x: number; y: number; tierOverride?: number; isElite?: boolean }> = [];
+  private pendingGhostSpawns: Array<{ x: number; y: number; tierOverride?: number; isElite?: boolean; isGolden?: boolean }> = [];
   private ghostBiomePoolCache = new Map<string, GhostDef[]>();
   private nextEntityId = 1;
   private bannerText: string | null = null;
@@ -445,6 +472,8 @@ export class YokaiGameEngine {
 
   // Input state
   private keys = new Set<string>();
+  private touchMoveX = 0;
+  private touchMoveY = 0;
   private mouseDown = false;
   private mouseScreenX = 640;
   private mouseScreenY = 360;
@@ -465,8 +494,33 @@ export class YokaiGameEngine {
   // Ambient world particles timer
   private ambientTimer = 0;
   private attackTokenLimit = 6;
-  private shrineCooldown = 0;
+  private shrineCooldowns = new Map<number, number>();
+  private shrineBlessTimer = 0;
   private lifestealCd = 0;
+  private magnetPullTimer = 0;
+  private perfectDodgeCd = 0;
+  private dodgeFeverTimer = 0;
+  private comboMilestoneAwarded = 0;
+  private maxComboRun = 0;
+  private curseLevel = 0;
+  private activeEvent: EndlessEventType | null = null;
+  private activeEventTimer = 0;
+  private activeEventDuration = 0;
+  private nextEventTimer = 28;
+  private eventSpawnAccum = 0;
+  private lastEventType: EndlessEventType | null = null;
+  private eventsCleared = 0;
+  private runStartBestScore = 0;
+  private runStartBestTime = 0;
+  private runStartBestStage = 1;
+  private runStartBestCombo = 0;
+  private newBestScore = false;
+  private newBestTime = false;
+  private newBestStage = false;
+  private newBestCombo = false;
+  private urnsBrokenRun = 0;
+  private pendingAutoChests = 0;
+  private pendingLevelUps = 0;
 
   // Performance caches (zero per-frame gradient/noise/bucket allocations!)
   private terrainCols = Math.ceil(WORLD_WIDTH / TERRAIN_CELL_SIZE);
@@ -483,12 +537,28 @@ export class YokaiGameEngine {
   private enemyGridRows = Math.ceil(WORLD_HEIGHT / ENEMY_CELL_SIZE);
   private enemyGrid: EnemyEntity[][] = [];
   private drawList: Array<{ y: number; prop: WorldProp | null; enemy: EnemyEntity | null; isPlayer: boolean }> = [];
+  private drawListPool: Array<{ y: number; prop: WorldProp | null; enemy: EnemyEntity | null; isPlayer: boolean }> = [];
   private renderNow = 0;
   private lastFrameDt = 0.016;
+  private emaFrameMs = 16.6;
+  private isMobileDevice = false;
+  private canvasLeft = 0;
+  private canvasTop = 0;
+  private propRenderCache = new Map<
+    number,
+    { sprite: HTMLCanvasElement; w: number; h: number; sw: number; halfW: number; hOff: number }
+  >();
+  private pRainIdx: number[] = [];
+  private pStdIdx: number[] = [];
+  private pGlowIdx: number[] = [];
   private glowSprite: HTMLCanvasElement;
   private glowSpriteRose: HTMLCanvasElement;
   private glowSpriteCyan: HTMLCanvasElement;
+  private glowSpriteViolet: HTMLCanvasElement;
+  private glowSpriteOrange: HTMLCanvasElement;
   private shadowSprite: HTMLCanvasElement;
+  private vignetteCanvas: HTMLCanvasElement | null = null;
+  private dangerVignetteCanvas: HTMLCanvasElement | null = null;
   private minimapBase: HTMLCanvasElement | null = null;
   private minimapTimer = 0;
 
@@ -508,6 +578,11 @@ export class YokaiGameEngine {
     const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) throw new Error('Canvas2D context unavailable');
     this.ctx = ctx;
+    this.isMobileDevice =
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(pointer: coarse)').matches ||
+        'ontouchstart' in window ||
+        navigator.maxTouchPoints > 0);
     this.onHudUpdate = onHudUpdate;
     this.onSaveUpdate = onSaveUpdate;
 
@@ -515,6 +590,7 @@ export class YokaiGameEngine {
     this.selectedCharacter = 'akari';
     this.save.selectedCharacter = 'akari';
     this.selectedStage = this.save.selectedStage;
+    this.selectedUltimate = this.save.selectedUltimate ?? 'tsukuyomi_cleave';
     this.stageDef = getStageById(this.selectedStage);
     soundEngine.muted = this.save.muted;
     this.pStats = computePlayerStatsFromSave(this.save, 'akari');
@@ -537,9 +613,11 @@ export class YokaiGameEngine {
       gctx.fillRect(0, 0, 128, 128);
       return gs;
     };
-    this.glowSprite = bakeGlow(251, 191, 36, 0.28, 0.11);
-    this.glowSpriteRose = bakeGlow(244, 63, 94, 0.28, 0.1);
-    this.glowSpriteCyan = bakeGlow(56, 189, 248, 0.26, 0.1);
+    this.glowSprite = bakeGlow(251, 191, 36, 0.34, 0.13);
+    this.glowSpriteRose = bakeGlow(244, 63, 94, 0.34, 0.12);
+    this.glowSpriteCyan = bakeGlow(56, 189, 248, 0.32, 0.12);
+    this.glowSpriteViolet = bakeGlow(192, 132, 252, 0.34, 0.12);
+    this.glowSpriteOrange = bakeGlow(249, 115, 22, 0.36, 0.13);
 
     // Pre-bake soft elliptical contact shadow sprite (eliminates hundreds of beginPath/ellipse/fill calls!)
     const sh = document.createElement('canvas');
@@ -594,9 +672,12 @@ export class YokaiGameEngine {
     if (this.rafId !== null) return;
     this.lastTs = performance.now();
     const tick = (ts: number) => {
-      const rawDt = (ts - this.lastTs) / 1000;
+      const rawMs = ts - this.lastTs;
       this.lastTs = ts;
-      const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
+      if (rawMs > 0 && rawMs < 200) {
+        this.emaFrameMs += (rawMs - this.emaFrameMs) * 0.08;
+      }
+      const dt = Math.min(Math.max(rawMs / 1000, 0.001), 0.05);
       this.lastFrameDt = dt;
       this.update(dt);
       this.render();
@@ -658,6 +739,47 @@ export class YokaiGameEngine {
     }
     this.terrainChunkCache.clear();
     this.minimapBase = null;
+    // Pre-cache prop sprite references & integer draw sizes (eliminates string allocs in hot Y-sort loop!)
+    this.propRenderCache.clear();
+    for (let i = 0; i < this.world.props.length; i++) {
+      const p = this.world.props[i];
+      if (p.kind === 'pond' || p.kind === 'boss_altar' || p.kind === 'lava_crack' || p.kind === 'lily_pad') continue;
+      const spriteKey =
+        p.kind === 'tree'
+          ? `tree_${p.biome}`
+          : p.kind === 'pine_tree'
+          ? `pine_${p.biome}`
+          : p.kind === 'mountain_peak'
+          ? `mountain_peak_${p.biome}`
+          : p.kind;
+      const sprite = this.atlas.props.get(spriteKey) ?? this.atlas.props.get(p.kind) ?? this.atlas.props.get('rock');
+      if (!sprite) continue;
+      const scale =
+        p.kind === 'mountain_peak'
+          ? 2.9
+          : p.kind === 'torii'
+          ? 2.4
+          : p.kind === 'cliff_rock' || p.kind === 'arch_ruin'
+          ? 2.15
+          : p.kind === 'totem'
+          ? 1.85
+          : p.kind === 'bridge_post'
+          ? 1.7
+          : p.kind === 'urn'
+          ? 1.5
+          : 2.0;
+      const w = Math.round(sprite.width * scale);
+      const h = Math.round(sprite.height * scale);
+      const sw = Math.round(w * 0.68);
+      this.propRenderCache.set(p.id, {
+        sprite,
+        w,
+        h,
+        sw,
+        halfW: Math.round(w * 0.5),
+        hOff: h - 8,
+      });
+    }
   }
 
   private forEachPropInRect(minX: number, minY: number, maxX: number, maxY: number, fn: (p: WorldProp) => void) {
@@ -697,6 +819,25 @@ export class YokaiGameEngine {
     }
     this.onSaveUpdate({ ...this.save });
     this.emitHud();
+  }
+
+  public setUltimate(ultId: UltimateId) {
+    const valid = ULTIMATES.find((u) => u.id === ultId) ?? ULTIMATES[0];
+    this.selectedUltimate = valid.id;
+    this.save = { ...this.save, selectedUltimate: valid.id };
+    persistSave(this.save);
+    soundEngine.cardPick();
+    if (this.phase === 'playing') {
+      this.showBanner(`Ulti: ${valid.name}`, valid.subtitle, 1.4);
+    }
+    this.onSaveUpdate({ ...this.save });
+    this.emitHud();
+  }
+
+  public cycleUltimate() {
+    const idx = ULTIMATES.findIndex((u) => u.id === this.selectedUltimate);
+    const next = ULTIMATES[(idx + 1) % ULTIMATES.length];
+    this.setUltimate(next.id);
   }
 
   public randomizeWorld() {
@@ -767,6 +908,8 @@ export class YokaiGameEngine {
     this.psychicLagY = 0;
     this.orbitalHitTimers.clear();
     this.pendingImpacts = [];
+    this.shrineDomainWavesLeft = 0;
+    this.shrineDomainTimer = 0;
     this.draftChoices = [];
     this.chestRewards = [];
     this.rerollsLeft = 3;
@@ -793,6 +936,32 @@ export class YokaiGameEngine {
     this.stageWaveCount = 0;
     this.waveTimer = 25;
     this.lifestealCd = 0;
+    this.shrineCooldowns.clear();
+    this.shrineBlessTimer = 0;
+    this.magnetPullTimer = 0;
+    this.perfectDodgeCd = 0;
+    this.dodgeFeverTimer = 0;
+    this.comboMilestoneAwarded = 0;
+    this.maxComboRun = 0;
+    this.curseLevel = 0;
+    this.activeEvent = null;
+    this.activeEventTimer = 0;
+    this.activeEventDuration = 0;
+    this.nextEventTimer = 28;
+    this.eventSpawnAccum = 0;
+    this.lastEventType = null;
+    this.eventsCleared = 0;
+    this.runStartBestScore = this.save.bestScore;
+    this.runStartBestTime = this.save.bestTimeSec;
+    this.runStartBestStage = Math.max(1, this.save.bestStage);
+    this.runStartBestCombo = this.save.bestCombo;
+    this.newBestScore = false;
+    this.newBestTime = false;
+    this.newBestStage = false;
+    this.newBestCombo = false;
+    this.urnsBrokenRun = 0;
+    this.pendingAutoChests = 0;
+    this.pendingLevelUps = 0;
     this.stageKills = 0;
     this.stageBossesDefeated = 0;
     this.stageTransitionTimer = 0;
@@ -993,6 +1162,20 @@ export class YokaiGameEngine {
     this.refreshSkillCache();
     this.spawnBurst(this.px, this.py, choice.accent, 26, 'spark');
     this.draftChoices = [];
+
+    // Chain pending level-ups smoothly if a huge boss XP burst granted 2+ levels!
+    if (this.pendingLevelUps > 0) {
+      this.pendingLevelUps -= 1;
+      this.pLevel += 1;
+      soundEngine.levelUp();
+      this.draftChoices = rollDraftChoices(this.activeSkills, this.maxActiveSkills, this.pStats.luckPct);
+      this.phase = 'levelup';
+      this.syncBodyState();
+      this.emitHud();
+      return;
+    }
+
+    // If a stage transition was waiting on an auto-opened boss chest, finish nicely
     this.phase = 'playing';
     this.syncBodyState();
     this.emitHud();
@@ -1009,6 +1192,21 @@ export class YokaiGameEngine {
   public closeChestModal() {
     if (this.phase !== 'chest') return;
     this.chestRewards = [];
+    if (this.pendingAutoChests > 0) {
+      this.pendingAutoChests -= 1;
+      this.openChest();
+      return;
+    }
+    if (this.pendingLevelUps > 0) {
+      this.pendingLevelUps -= 1;
+      this.pLevel += 1;
+      soundEngine.levelUp();
+      this.draftChoices = rollDraftChoices(this.activeSkills, this.maxActiveSkills, this.pStats.luckPct);
+      this.phase = 'levelup';
+      this.syncBodyState();
+      this.emitHud();
+      return;
+    }
     this.phase = 'playing';
     this.syncBodyState();
     this.emitHud();
@@ -1183,6 +1381,145 @@ export class YokaiGameEngine {
     return true;
   }
 
+  public addCurse() {
+    if (this.phase !== 'playing') return;
+    if (this.curseLevel >= 10) {
+      this.addFloatingText(this.px, this.py - 34, 'KUTUKAN MAKS!', '#f43f5e', 1.15, true);
+      return;
+    }
+    this.curseLevel += 1;
+    soundEngine.comboMilestone(Math.min(200, this.curseLevel * 25));
+    this.screenFlash = 0.24;
+    this.screenFlashColor = '#e11d48';
+    this.trauma = Math.min(1, this.trauma + 0.32);
+    this.slashes.push({
+      x: this.px,
+      y: this.py,
+      angle: 0,
+      arc: Math.PI * 2,
+      radius: 120,
+      life: 0.36,
+      maxLife: 0.36,
+      color: '#f43f5e',
+      trailColor: '#fde047',
+      kind: 'mandala_burst',
+      intensity: 2,
+    });
+    this.spawnBurst(this.px, this.py, '#f43f5e', 18, 'ember');
+    this.addFloatingText(this.px, this.py - 38, `KUTUKAN +${this.curseLevel}`, '#fb7185', 1.32, true);
+    this.showBanner(
+      `KUTUKAN TINGKAT ${this.curseLevel}`,
+      `+${this.curseLevel * 25}% Magatama · +${this.curseLevel * 18}% XP · +${this.curseLevel * 15}% Skor · Musuh lebih ganas!`,
+      2.2
+    );
+    this.emitHud();
+  }
+
+  private getEventMeta(ev: EndlessEventType): { name: string; sub: string; duration: number; color: string } {
+    switch (ev) {
+      case 'blood_moon_frenzy':
+        return {
+          name: 'Gerhana Merah',
+          sub: 'Yokai membanjir +55% · Hadiah +50% Magatama, XP & Skor!',
+          duration: 12,
+          color: '#fb7185',
+        };
+      case 'treasure_rush':
+        return {
+          name: 'Hujan Emas',
+          sub: 'Yokai Emas muncul! Buru untuk jackpot Magatama!',
+          duration: 11,
+          color: '#fde047',
+        };
+      case 'elite_ambush':
+        return {
+          name: 'Serbuan Elit',
+          sub: 'Pasukan Elit mengepung — kalahkan untuk Peti Pusaka!',
+          duration: 12,
+          color: '#c084fc',
+        };
+      case 'spirit_overload':
+        return {
+          name: 'Luapan Spirit',
+          sub: 'Regenerasi Spirit 3.5× lebih cepat — lepas Ultimate!',
+          duration: 14,
+          color: '#38bdf8',
+        };
+    }
+  }
+
+  private updateEndlessEvents(dt: number) {
+    if (this.activeEvent) {
+      this.activeEventTimer -= dt;
+      if (this.activeEvent === 'treasure_rush') {
+        this.eventSpawnAccum += dt;
+        if (this.eventSpawnAccum >= 1.75) {
+          this.eventSpawnAccum = 0;
+          const a = Math.random() * Math.PI * 2;
+          const d = 300 + Math.random() * 140;
+          this.spawnGhostAt(this.px + Math.cos(a) * d, this.py + Math.sin(a) * d, undefined, false, true);
+        }
+      }
+      if (this.activeEventTimer <= 0) {
+        const finished = this.activeEvent;
+        this.activeEvent = null;
+        this.activeEventTimer = 0;
+        this.activeEventDuration = 0;
+        this.eventsCleared += 1;
+        this.nextEventTimer = Math.max(28, 44 - Math.min(12, this.stageDef.id * 1.2));
+        const bonusCoins = Math.round((45 + this.stageDef.id * 22) * (1 + this.curseLevel * 0.25));
+        this.runCoins += bonusCoins;
+        this.save.coins += bonusCoins;
+        this.saveDirty = true;
+        this.pHp = Math.min(this.pStats.maxHp, this.pHp + Math.round(this.pStats.maxHp * 0.1));
+        if (finished === 'elite_ambush') {
+          this.pushPickup({ x: this.px + 34, y: this.py, vx: 40, vy: -70, kind: 'chest', value: 1, life: 60 });
+        } else if (finished === 'treasure_rush') {
+          this.magnetPullTimer = Math.max(this.magnetPullTimer, 2.2);
+        }
+        soundEngine.levelUp();
+        this.addFloatingText(this.px, this.py - 46, `EVENT SELESAI! +${bonusCoins}`, '#fde047', 1.28, true);
+        this.emitHud();
+      }
+      return;
+    }
+
+    this.nextEventTimer -= dt;
+    if (this.nextEventTimer <= 0) {
+      const pool: EndlessEventType[] = ['blood_moon_frenzy', 'treasure_rush', 'elite_ambush', 'spirit_overload'];
+      const candidates = pool.filter((ev) => ev !== this.lastEventType);
+      const picked = candidates[Math.floor(Math.random() * candidates.length)];
+      this.lastEventType = picked;
+      const meta = this.getEventMeta(picked);
+      this.activeEvent = picked;
+      this.activeEventDuration = meta.duration;
+      this.activeEventTimer = meta.duration;
+      this.eventSpawnAccum = 0;
+
+      soundEngine.bossSpawn();
+      this.screenFlash = 0.22;
+      this.screenFlashColor = meta.color;
+      this.trauma = Math.min(1, this.trauma + 0.28);
+      this.showBanner(`EVENT: ${meta.name.toUpperCase()}!`, meta.sub, 2.5);
+
+      if (picked === 'elite_ambush') {
+        const eliteCount = 2 + (this.stageDef.id >= 4 ? 1 : 0);
+        for (let i = 0; i < eliteCount; i++) {
+          const a = (i / eliteCount) * Math.PI * 2 + Math.random() * 0.4;
+          this.spawnGhostAt(this.px + Math.cos(a) * 340, this.py + Math.sin(a) * 280, undefined, true, false);
+        }
+      } else if (picked === 'treasure_rush') {
+        for (let i = 0; i < 3; i++) {
+          const a = (i / 3) * Math.PI * 2 + Math.random() * 0.5;
+          this.spawnGhostAt(this.px + Math.cos(a) * 310, this.py + Math.sin(a) * 250, undefined, false, true);
+        }
+      } else if (picked === 'spirit_overload') {
+        this.pSpirit = Math.min(this.pMaxSpirit, this.pSpirit + 35);
+      }
+      this.emitHud();
+    }
+  }
+
   public summonBoss(bossIndex?: number) {
     if (this.phase !== 'playing') return;
     const existingBoss = this.enemies.find((e) => e.isBoss && e.state !== 'ko');
@@ -1199,39 +1536,256 @@ export class YokaiGameEngine {
     if (this.phase !== 'playing') return;
     if (this.pSpirit < 100) return;
     this.pSpirit = 0;
+    const ult = getUltimateById(this.selectedUltimate);
+    const activeWeapon = this.getActiveWeapon();
+    const wLevel = this.save.weaponLevels[activeWeapon.id] ?? 1;
+    const { damage: baseUltDmg } = calculateAttackDamage(activeWeapon, wLevel, this.pStats, 0.01, 1.0);
+    const aimAngle = this.getAimAngle();
+
     soundEngine.ultimate();
     this.speedLinesTimer = 0.72;
     this.impactFrameMax = 0.085;
     this.impactFrameTimer = this.impactFrameMax;
     this.impactFrameX = this.px;
     this.impactFrameY = this.py;
-    this.impactFrameAccent = '#f43f5e';
-    this.screenFlash = 0.55;
-    this.screenFlashColor = '#fda4af';
+    this.impactFrameAccent = ult.primaryColor;
+    this.screenFlash = 0.52;
+    this.screenFlashColor = ult.accentColor;
     this.trauma = Math.min(1, this.trauma + 0.85);
     this.hitstop = 0.075;
-    this.pInvuln = Math.max(this.pInvuln, 1.0);
-    this.showBanner('Tsukuyomi Cleave!', 'Tebasan Bulan Merah', 1.4);
+    this.pInvuln = Math.max(this.pInvuln, 1.15);
+    this.showBanner(`${ult.name}!`, ult.subtitle, 1.5);
+
     this.groundMarks.push({
       x: this.px,
       y: this.py + 4,
-      angle: 0,
-      radius: 175,
-      color: '#f43f5e',
+      angle: aimAngle,
+      radius: 190,
+      color: ult.primaryColor,
       life: 2.8,
       maxLife: 2.8,
       kind: 'scorch',
     });
 
-    // Colossal Donghua sword storm + central celestial mandala burst
+    if (ult.id === 'malevolent_shrine') {
+      // Sukuna-inspired expanding blood domain with 4 rapid multi-wave Dismantle flurries!
+      soundEngine.voidImplode();
+      this.slashes.push({
+        x: this.px,
+        y: this.py - 12,
+        angle: 0,
+        arc: Math.PI * 2,
+        radius: 440,
+        life: 1.35,
+        maxLife: 1.35,
+        color: '#ef4444',
+        trailColor: '#991b1b',
+        kind: 'malevolent_shrine',
+        intensity: 5,
+      });
+      this.shrineDomainDmg = Math.round(baseUltDmg * 1.45);
+      this.shrineDomainWavesLeft = 4;
+      this.shrineDomainTimer = 0.05;
+      this.spawnBurst(this.px, this.py, '#ef4444', 36, 'spark');
+      this.emitHud();
+      return;
+    }
+
+    if (ult.id === 'infinite_void_purple') {
+      // Gojo-inspired Hollow Purple: converging red+blue flash then colossal erasure orb!
+      soundEngine.voidImplode();
+      this.slashes.push({
+        x: this.px,
+        y: this.py - 14,
+        angle: 0,
+        arc: Math.PI * 2,
+        radius: 260,
+        life: 0.55,
+        maxLife: 0.55,
+        color: '#a855f7',
+        trailColor: '#ef4444',
+        secondaryColor: '#38bdf8',
+        kind: 'void_domain',
+        intensity: 5,
+      });
+      this.projectiles.push({
+        active: true,
+        fromPlayer: true,
+        x: this.px + Math.cos(aimAngle) * 38,
+        y: this.py - 14 + Math.sin(aimAngle) * 38,
+        vx: Math.cos(aimAngle) * 320,
+        vy: Math.sin(aimAngle) * 320,
+        radius: 78,
+        damage: Math.round(baseUltDmg * 4.4),
+        isCrit: true,
+        life: 1.7,
+        maxLife: 1.7,
+        color: '#9333ea',
+        trailColor: '#e879f9',
+        secondaryColor: '#38bdf8',
+        effect: 'vortex',
+        pierceLeft: 99,
+        hitIds: this.acquireHitSet(),
+        returning: false,
+        angle: aimAngle,
+        shape: 'hollow_purple',
+      });
+      this.spawnBurst(this.px, this.py, '#c084fc', 42, 'spark');
+      this.emitHud();
+      return;
+    }
+
+    if (ult.id === 'excalibur_starfall') {
+      // Fate-inspired colossal Excalibur holy beam + 12 Gate of Babylon golden homing swords!
+      soundEngine.thunder();
+      const beamLen = 780;
+      const beamW = 68;
+      this.slashes.push({
+        x: this.px,
+        y: this.py - 14,
+        angle: aimAngle,
+        arc: 0,
+        radius: beamLen,
+        width: beamW,
+        life: 0.72,
+        maxLife: 0.72,
+        color: '#fde047',
+        trailColor: '#f59e0b',
+        kind: 'excalibur_beam',
+        intensity: 5,
+      });
+      this.hitLineEnemies(this.px, this.py, aimAngle, beamLen, beamW * 1.15, Math.round(baseUltDmg * 4.1), 'nova', 320);
+      this.breakUrnsInRadius(this.px + Math.cos(aimAngle) * 260, this.py + Math.sin(aimAngle) * 260, 160);
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        const gx = this.px + Math.cos(a) * 64;
+        const gy = this.py - 22 + Math.sin(a) * 48;
+        this.slashes.push({
+          x: gx,
+          y: gy,
+          angle: a,
+          arc: 0,
+          radius: 22,
+          life: 0.42,
+          maxLife: 0.42,
+          color: '#fde047',
+          trailColor: '#f59e0b',
+          accentColor: '#ffffff',
+          kind: 'portal_gate',
+        });
+        if (this.projectiles.length < MAX_PROJECTILES) {
+          this.projectiles.push({
+            active: true,
+            fromPlayer: true,
+            x: gx,
+            y: gy,
+            vx: Math.cos(a) * 600,
+            vy: Math.sin(a) * 600,
+            radius: 14,
+            damage: Math.round(baseUltDmg * 1.45),
+            isCrit: true,
+            life: 1.35,
+            maxLife: 1.35,
+            color: '#fde047',
+            trailColor: '#ffffff',
+            secondaryColor: '#f59e0b',
+            effect: 'homing',
+            pierceLeft: 4,
+            hitIds: this.acquireHitSet(),
+            returning: false,
+            angle: a,
+            shape: 'blade',
+          });
+        }
+      }
+      this.spawnBurst(this.px, this.py, '#fde047', 48, 'spark');
+      this.emitHud();
+      return;
+    }
+
+    if (ult.id === 'shinra_bankai') {
+      // Bleach-inspired Senbonzakura/Hyorinmaru: freeze storm, heal 20% HP, 20 homing sakura-ice petals!
+      soundEngine.sakuraBurst();
+      const heal = Math.round(this.pStats.maxHp * 0.2);
+      this.pHp = Math.min(this.pStats.maxHp, this.pHp + heal);
+      this.pGhostHp = Math.max(this.pGhostHp, this.pHp);
+      this.addFloatingText(this.px, this.py - 36, `+${heal} HP`, '#6ee7b7', 1.25, false);
+      this.slashes.push({
+        x: this.px,
+        y: this.py - 10,
+        angle: 0,
+        arc: Math.PI * 2,
+        radius: 420,
+        life: 0.92,
+        maxLife: 0.92,
+        color: '#7dd3fc',
+        trailColor: '#fb7185',
+        kind: 'bankai_storm',
+        intensity: 5,
+      });
+      const r = 430;
+      const rSq = r * r;
+      this.forEachEnemyInRect(this.px - r, this.py - r, this.px + r, this.py + r, (enemy) => {
+        const dx = enemy.x - this.px;
+        const dy = enemy.y - this.py;
+        if (dx * dx + dy * dy <= rSq) {
+          enemy.freezeTimer = Math.max(enemy.freezeTimer, 3.6);
+          this.damageEnemy(enemy, Math.round(baseUltDmg * 2.4), true, dx, dy, 190);
+        }
+      });
+      for (let i = 0; i < 20; i++) {
+        if (this.projectiles.length >= MAX_PROJECTILES) break;
+        const a = (i / 20) * Math.PI * 2;
+        this.projectiles.push({
+          active: true,
+          fromPlayer: true,
+          x: this.px + Math.cos(a) * 28,
+          y: this.py - 12 + Math.sin(a) * 28,
+          vx: Math.cos(a) * 440,
+          vy: Math.sin(a) * 440,
+          radius: 12,
+          damage: Math.round(baseUltDmg * 1.1),
+          isCrit: true,
+          life: 1.9,
+          maxLife: 1.9,
+          color: i % 2 === 0 ? '#fda4af' : '#bae6fd',
+          trailColor: i % 2 === 0 ? '#f43f5e' : '#0284c7',
+          effect: 'homing',
+          pierceLeft: 2,
+          hitIds: this.acquireHitSet(),
+          returning: false,
+          angle: a,
+          shape: 'petal',
+        });
+      }
+      this.spawnBurst(this.px, this.py, '#bae6fd', 40, 'spark');
+      this.spawnBurst(this.px, this.py, '#fda4af', 42, 'petal');
+      this.emitHud();
+      return;
+    }
+
+    // Default: Tsukuyomi Cleave
+    this.slashes.push({
+      x: this.px,
+      y: this.py - 18,
+      angle: 0,
+      arc: Math.PI * 2,
+      radius: 360,
+      life: 0.78,
+      maxLife: 0.78,
+      color: '#fde047',
+      trailColor: '#e11d48',
+      kind: 'tsukuyomi_eclipse',
+      intensity: 5,
+    });
     this.slashes.push({
       x: this.px,
       y: this.py,
       angle: 0,
       arc: Math.PI * 2,
-      radius: 300,
-      life: 0.56,
-      maxLife: 0.56,
+      radius: 310,
+      life: 0.58,
+      maxLife: 0.58,
       color: '#fde047',
       trailColor: '#e11d48',
       kind: 'mandala_burst',
@@ -1242,9 +1796,9 @@ export class YokaiGameEngine {
       y: this.py,
       angle: Math.PI * 0.25,
       arc: Math.PI * 2,
-      radius: 260,
-      life: 0.36,
-      maxLife: 0.36,
+      radius: 290,
+      life: 0.42,
+      maxLife: 0.42,
       color: '#ffffff',
       trailColor: '#f43f5e',
       kind: 'x_cleave',
@@ -1253,13 +1807,13 @@ export class YokaiGameEngine {
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2;
       this.slashes.push({
-        x: this.px + Math.cos(a) * 40,
-        y: this.py + Math.sin(a) * 40,
+        x: this.px + Math.cos(a) * 44,
+        y: this.py + Math.sin(a) * 44,
         angle: a,
-        arc: Math.PI * 0.9,
-        radius: 220 + (i % 2) * 60,
-        life: 0.38,
-        maxLife: 0.38,
+        arc: Math.PI * 0.96,
+        radius: 235 + (i % 2) * 65,
+        life: 0.44,
+        maxLife: 0.44,
         color: i % 2 === 0 ? '#fde047' : '#fb7185',
         trailColor: '#e11d48',
         kind: 'crescent',
@@ -1267,18 +1821,17 @@ export class YokaiGameEngine {
       });
     }
 
-    const activeWeapon = this.getActiveWeapon();
-    const wLevel = this.save.weaponLevels[activeWeapon.id] ?? 1;
-    for (const enemy of this.enemies) {
-      if (enemy.state === 'ko') continue;
-      const dist = Math.hypot(enemy.x - this.px, enemy.y - this.py);
-      if (dist <= 390) {
-        const { damage } = calculateAttackDamage(activeWeapon, wLevel, this.pStats, 0.01, 1.0);
-        this.damageEnemy(enemy, Math.round(damage * 3.4), true, enemy.x - this.px, enemy.y - this.py, 360);
+    const ultR = 400;
+    const ultRSq = ultR * ultR;
+    this.forEachEnemyInRect(this.px - ultR, this.py - ultR, this.px + ultR, this.py + ultR, (enemy) => {
+      const dx = enemy.x - this.px;
+      const dy = enemy.y - this.py;
+      if (dx * dx + dy * dy <= ultRSq) {
+        this.damageEnemy(enemy, Math.round(baseUltDmg * 3.5), true, dx, dy, 370);
       }
-    }
-    this.spawnBurst(this.px, this.py, '#fde047', 40, 'spark');
-    this.spawnBurst(this.px, this.py, '#fb7185', 32, 'petal');
+    });
+    this.spawnBurst(this.px, this.py, '#fde047', 46, 'spark');
+    this.spawnBurst(this.px, this.py, '#fb7185', 36, 'petal');
     this.emitHud();
   }
 
@@ -1301,7 +1854,7 @@ export class YokaiGameEngine {
     }
   }
 
-  private spawnGhostAt(x: number, y: number, tierOverride?: number, isElite = false) {
+  private spawnGhostAt(x: number, y: number, tierOverride?: number, isElite = false, isGolden = false) {
     // Use tight, distinct enemy rosters per Stage (with small vanguard chance on late waves)
     const stageMin = this.stageDef.ghostTierMin ?? 1;
     const stageMax = this.stageDef.ghostTierMax ?? 8;
@@ -1322,13 +1875,26 @@ export class YokaiGameEngine {
     const def = list[Math.floor(Math.random() * list.length)];
     const ascension = this.stageDef.loopLevel ?? 0;
     const tierDelta = Math.max(0, this.difficultyTier - this.stageDef.recommendedTier);
-    const hpScale = (1 + tierDelta * 0.18) * this.stageDef.enemyHpMult * (isElite ? 4.6 : 1);
+    const curseHpMult = 1 + this.curseLevel * 0.12;
+    const curseDmgMult = 1 + this.curseLevel * 0.08;
+    const curseSpdMult = 1 + this.curseLevel * 0.025;
+    const lateMin = Math.max(0, (this.elapsed - 300) / 60);
+    const lateHpMult = 1 + lateMin * 0.14 + (lateMin > 3 ? (lateMin - 3) * 0.08 : 0);
+    const lateDmgMult = 1 + lateMin * 0.06;
+    const lateSpdMult = Math.min(1.38, 1 + lateMin * 0.035);
+    const hpScale =
+      (1 + tierDelta * 0.18) *
+      this.stageDef.enemyHpMult *
+      curseHpMult *
+      lateHpMult *
+      (isElite ? 4.6 : isGolden ? 2.4 : 1);
     const maxHp = Math.round(def.hp * hpScale);
 
     this.enemies.push({
       id: this.nextEntityId++,
       isBoss: false,
       isElite,
+      isGolden,
       ascension,
       ghostDef: def,
       x: Math.max(120, Math.min(WORLD_WIDTH - 120, x)),
@@ -1338,9 +1904,19 @@ export class YokaiGameEngine {
       hp: maxHp,
       ghostHp: maxHp,
       maxHp,
-      radius: Math.round(14 * def.size * (isElite ? 1.48 : 1) * (1 + Math.min(0.24, ascension * 0.07))),
-      speed: def.speed * Math.min(2.2, (1 + tierDelta * 0.028) * this.stageDef.enemySpeedMult) * (isElite ? 1.15 : 1),
-      damage: Math.round(def.damage * (1 + tierDelta * 0.1) * this.stageDef.enemyDamageMult * (isElite ? 1.6 : 1)),
+      radius: Math.round(14 * def.size * (isElite ? 1.48 : isGolden ? 1.22 : 1) * (1 + Math.min(0.24, ascension * 0.07))),
+      speed:
+        def.speed *
+        Math.min(2.35, (1 + tierDelta * 0.028) * this.stageDef.enemySpeedMult * curseSpdMult * lateSpdMult) *
+        (isElite ? 1.15 : isGolden ? 1.24 : 1),
+      damage: Math.round(
+        def.damage *
+          (1 + tierDelta * 0.1) *
+          this.stageDef.enemyDamageMult *
+          curseDmgMult *
+          lateDmgMult *
+          (isElite ? 1.6 : isGolden ? 0.8 : 1)
+      ),
       facing: 1,
       hitFlash: 0,
       burnTimer: 0,
@@ -1433,18 +2009,34 @@ export class YokaiGameEngine {
     this.ghostBiomePoolCache.clear();
     this.pendingGhostSpawns = [];
     this.enemies = [];
+    // Rescue any uncollected treasure chests before clearing pickups on stage advance!
+    let rescuedChests = 0;
+    for (let i = 0; i < this.pickups.length; i++) {
+      const p = this.pickups[i];
+      if (p.kind === 'chest') rescuedChests += 1;
+      else if (p.kind === 'coin') {
+        this.runCoins += p.value;
+        this.save.coins += p.value;
+      } else if (p.kind === 'xp') {
+        this.pXp += p.value * this.pStats.xpMult * this.stageDef.xpMult * this.cachedSynergy.xpMult;
+      }
+    }
+
     this.releaseAllProjectileHitSets();
     this.projectiles = [];
     this.telegraphs = [];
     this.lightnings = [];
     this.slashes = [];
     this.pickups = [];
+    this.shrineCooldowns.clear();
+    this.magnetPullTimer = 0;
     this.px = WORLD_CENTER_X;
     this.py = WORLD_CENTER_Y + 20;
     this.camX = this.px;
     this.camY = this.py;
     this.pInvuln = Math.max(this.pInvuln, 2.2);
-    this.pHp = Math.min(this.pStats.maxHp, this.pHp + Math.round(this.pStats.maxHp * 0.2));
+    this.pHp = Math.min(this.pStats.maxHp, this.pHp + Math.round(this.pStats.maxHp * 0.25));
+    this.pGhostHp = Math.max(this.pGhostHp, this.pHp);
     this.stageWaveCount = 0;
     this.stageKills = 0;
     this.stageBossesDefeated = 0;
@@ -1454,7 +2046,16 @@ export class YokaiGameEngine {
     this.spawnTimer = 0.5;
     this.difficultyTier = Math.max(this.difficultyTier + 1, this.stageDef.recommendedTier);
     this.save.bestTier = Math.max(this.save.bestTier, this.difficultyTier);
+    this.save.bestStage = Math.max(this.save.bestStage, nextStageId);
+    if (!this.newBestStage && nextStageId > this.runStartBestStage) {
+      this.newBestStage = true;
+    }
     this.saveDirty = true;
+
+    if (rescuedChests > 0) {
+      this.pendingAutoChests += rescuedChests - 1;
+      this.openChest();
+    }
 
     soundEngine.levelUp();
     this.screenFlash = 0.55;
@@ -1468,7 +2069,7 @@ export class YokaiGameEngine {
         : '';
     this.showBanner(
       `${msTag}STAGE ${this.stageDef.id}: ${this.stageDef.name}`,
-      this.stageDef.subtitle,
+      this.newBestStage ? `${this.stageDef.subtitle} · REKOR STAGE BARU!` : this.stageDef.subtitle,
       3.0
     );
 
@@ -1544,8 +2145,14 @@ export class YokaiGameEngine {
     if (key === 'q' || key === 'e') {
       this.triggerUltimate();
     }
+    if (key === 'u') {
+      this.cycleUltimate();
+    }
     if (key === 'g') {
       this.summonBoss();
+    }
+    if (key === 'c') {
+      this.addCurse();
     }
     if (key === 'f') {
       this.tryInteract();
@@ -1593,14 +2200,39 @@ export class YokaiGameEngine {
   private onBlur = () => {
     this.keys.clear();
     this.mouseDown = false;
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
   };
+
+  private onContextMenu = (e: Event) => {
+    e.preventDefault();
+  };
+
+  // Public Mobile Touch Controls API
+  public setMoveInput(dx: number, dy: number) {
+    const m = Math.hypot(dx, dy);
+    if (m > 1) {
+      this.touchMoveX = dx / m;
+      this.touchMoveY = dy / m;
+    } else {
+      this.touchMoveX = dx;
+      this.touchMoveY = dy;
+    }
+  }
+
+  public triggerDash() {
+    if (this.phase !== 'playing') return;
+    soundEngine.unlock();
+    this.dashBuffer = 0.16;
+  }
 
   private bindEvents() {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
-    window.addEventListener('mousemove', this.onMouseMove);
+    window.addEventListener('mousemove', this.onMouseMove, { passive: true });
     this.canvas.addEventListener('mousedown', this.onMouseDown);
-    window.addEventListener('mouseup', this.onMouseUp);
+    this.canvas.addEventListener('contextmenu', this.onContextMenu);
+    window.addEventListener('mouseup', this.onMouseUp, { passive: true });
     window.addEventListener('wheel', this.onWheel, { passive: true });
     window.addEventListener('blur', this.onBlur);
     document.addEventListener('visibilitychange', this.onBlur);
@@ -1614,6 +2246,7 @@ export class YokaiGameEngine {
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('mousemove', this.onMouseMove);
     this.canvas.removeEventListener('mousedown', this.onMouseDown);
+    this.canvas.removeEventListener('contextmenu', this.onContextMenu);
     window.removeEventListener('mouseup', this.onMouseUp);
     window.removeEventListener('wheel', this.onWheel);
     window.removeEventListener('blur', this.onBlur);
@@ -1622,38 +2255,99 @@ export class YokaiGameEngine {
 
   private handleResize() {
     const rect = this.canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    this.canvasLeft = rect.left;
+    this.canvasTop = rect.top;
+    // Smart DPR cap: ultra-crisp on PC (up to 1.75x) and rock-solid 60fps on high-DPI phones (up to 1.35x)
+    const rawDpr = window.devicePixelRatio || 1;
+    const dpr = Math.min(rawDpr, this.isMobileDevice ? 1.35 : 1.75);
     this.viewW = Math.max(320, Math.round(rect.width || window.innerWidth));
     this.viewH = Math.max(240, Math.round(rect.height || window.innerHeight));
     this.canvas.width = Math.round(this.viewW * dpr);
     this.canvas.height = Math.round(this.viewH * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.ctx.imageSmoothingEnabled = false;
+    this.bakeVignettes();
+  }
+
+  private bakeVignettes() {
+    const w = this.viewW;
+    const h = this.viewH;
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const maxR = Math.hypot(cx, cy);
+
+    // Cinematic Donghua atmospheric vignette (pre-baked once per resize — zero per-frame gradient!)
+    const vig = document.createElement('canvas');
+    vig.width = w;
+    vig.height = h;
+    const vctx = vig.getContext('2d')!;
+    const vGrad = vctx.createRadialGradient(cx, cy, maxR * 0.42, cx, cy, maxR * 1.02);
+    vGrad.addColorStop(0, 'rgba(6, 8, 16, 0)');
+    vGrad.addColorStop(0.68, 'rgba(6, 8, 16, 0.18)');
+    vGrad.addColorStop(1, 'rgba(4, 6, 12, 0.62)');
+    vctx.fillStyle = vGrad;
+    vctx.fillRect(0, 0, w, h);
+    this.vignetteCanvas = vig;
+
+    // Soft crimson low-HP radial danger pulse
+    const dVig = document.createElement('canvas');
+    dVig.width = w;
+    dVig.height = h;
+    const dctx = dVig.getContext('2d')!;
+    const dGrad = dctx.createRadialGradient(cx, cy, maxR * 0.36, cx, cy, maxR * 0.98);
+    dGrad.addColorStop(0, 'rgba(190, 18, 60, 0)');
+    dGrad.addColorStop(0.7, 'rgba(190, 18, 60, 0.25)');
+    dGrad.addColorStop(1, 'rgba(159, 18, 57, 0.78)');
+    dctx.fillStyle = dGrad;
+    dctx.fillRect(0, 0, w, h);
+    this.dangerVignetteCanvas = dVig;
   }
 
   private screenToWorld(clientX: number, clientY: number) {
-    const rect = this.canvas.getBoundingClientRect();
-    const sx = clientX - rect.left;
-    const sy = clientY - rect.top;
+    // Use cached canvas origin (zero layout reflow per aim query!)
+    const sx = clientX - this.canvasLeft;
+    const sy = clientY - this.canvasTop;
     return {
       x: this.camX - this.viewW / 2 + sx,
       y: this.camY - this.viewH / 2 + sy,
     };
   }
 
-  private tryInteract() {
-    // Check nearby healing shrine
+  public tryInteract() {
+    // Check nearby healing shrine (independent per-shrine cooldown!)
     for (const s of this.world.shrines) {
-      if (Math.hypot(this.px - s.x, this.py - s.y) < 75 && this.shrineCooldown <= 0) {
-        const healAmt = Math.round(this.pStats.maxHp * 0.5);
-        this.pHp = Math.min(this.pStats.maxHp, this.pHp + healAmt);
-        this.pGhostHp = Math.max(this.pGhostHp, this.pHp);
-        this.pSpirit = Math.min(this.pMaxSpirit, this.pSpirit + 60);
-        this.shrineCooldown = 28;
-        soundEngine.levelUp();
-        this.spawnBurst(s.x, s.y, '#67e8f9', 26, 'spark');
-        this.addFloatingText(this.px, this.py - 28, `+${healAmt} HP & SPIRIT`, '#6ee7b7', 1.25, false);
-        this.emitHud();
+      if (Math.hypot(this.px - s.x, this.py - s.y) < 75) {
+        const rem = this.shrineCooldowns.get(s.id) ?? 0;
+        if (rem <= 0) {
+          const healAmt = Math.round(this.pStats.maxHp * 0.5);
+          this.pHp = Math.min(this.pStats.maxHp, this.pHp + healAmt);
+          this.pGhostHp = Math.max(this.pGhostHp, this.pHp);
+          this.pSpirit = Math.min(this.pMaxSpirit, this.pSpirit + 60);
+          this.shrineCooldowns.set(s.id, 30);
+          this.shrineBlessTimer = 4.5;
+          soundEngine.sakuraBurst();
+          this.screenFlash = 0.22;
+          this.screenFlashColor = '#6ee7b7';
+          this.slashes.push({
+            x: s.x,
+            y: s.y,
+            angle: 0,
+            arc: Math.PI * 2,
+            radius: 135,
+            life: 0.48,
+            maxLife: 0.48,
+            color: '#6ee7b7',
+            trailColor: '#38bdf8',
+            kind: 'mandala_burst',
+            intensity: 2,
+          });
+          this.spawnBurst(s.x, s.y, '#67e8f9', 30, 'spark');
+          this.spawnBurst(s.x, s.y, '#6ee7b7', 16, 'petal');
+          this.addFloatingText(this.px, this.py - 30, `BERKAH KUIL! +${healAmt} HP`, '#6ee7b7', 1.28, true);
+          this.emitHud();
+        } else {
+          this.addFloatingText(s.x, s.y - 36, `Mengisi ${Math.ceil(rem)}d`, '#94a3b8', 1.0, false);
+        }
         return;
       }
     }
@@ -1723,24 +2417,50 @@ export class YokaiGameEngine {
     this.elapsed += dt;
     this.eliteHitstopCd = Math.max(0, this.eliteHitstopCd - dt);
     this.lightningFlash = Math.max(0, this.lightningFlash - dt * 2.5);
-    this.shrineCooldown = Math.max(0, this.shrineCooldown - dt);
     this.lifestealCd = Math.max(0, this.lifestealCd - dt);
+    this.magnetPullTimer = Math.max(0, this.magnetPullTimer - dt);
+    this.perfectDodgeCd = Math.max(0, this.perfectDodgeCd - dt);
+    this.dodgeFeverTimer = Math.max(0, this.dodgeFeverTimer - dt);
+    this.shrineBlessTimer = Math.max(0, this.shrineBlessTimer - dt);
+    if (this.shrineCooldowns.size > 0) {
+      for (const [id, cd] of this.shrineCooldowns) {
+        if (cd <= dt) this.shrineCooldowns.delete(id);
+        else this.shrineCooldowns.set(id, cd - dt);
+      }
+    }
     this.pInvuln = Math.max(0, this.pInvuln - dt);
     this.pHitFlash = Math.max(0, this.pHitFlash - dt);
-    this.attackCooldown = Math.max(0, this.attackCooldown - dt);
+    const feverCdBoost = (this.dodgeFeverTimer > 0 ? 1.22 : 1.0) * (this.combo >= 25 ? 1.14 : 1.0);
+    this.attackCooldown = Math.max(0, this.attackCooldown - dt * feverCdBoost);
     this.attackAnimTimer = Math.max(0, this.attackAnimTimer - dt);
     this.dashCd = Math.max(0, this.dashCd - dt);
     this.attackBuffer = Math.max(0, this.attackBuffer - dt);
     this.dashBuffer = Math.max(0, this.dashBuffer - dt);
 
-    // Passive HP & Spirit regeneration
-    this.pHp = Math.min(this.pStats.maxHp, this.pHp + this.pStats.hpRegen * dt);
+    // Passive HP & Spirit regeneration (boosted during Shrine Blessing & Spirit Overload!)
+    const blessRegen = this.shrineBlessTimer > 0 ? 8 : 0;
+    const spiritEventMult = this.activeEvent === 'spirit_overload' ? 3.5 : 1;
+    this.pHp = Math.min(this.pStats.maxHp, this.pHp + (this.pStats.hpRegen + blessRegen) * dt);
     this.pGhostHp += (this.pHp - this.pGhostHp) * Math.min(1, dt * 4.5);
-    this.pSpirit = Math.min(this.pMaxSpirit, this.pSpirit + this.pStats.spiritRegen * dt);
+    this.pSpirit = Math.min(this.pMaxSpirit, this.pSpirit + this.pStats.spiritRegen * spiritEventMult * dt);
+
+    if (!this.newBestTime && this.runStartBestTime > 0 && this.elapsed > this.runStartBestTime) {
+      this.newBestTime = true;
+      soundEngine.comboMilestone(50);
+      this.addFloatingText(this.px, this.py - 56, 'REKOR WAKTU BARU!', '#fde047', 1.38, true);
+      this.showBanner('REKOR WAKTU BARU!', 'Terus bertahan sampai batasmu!', 2.2);
+    }
+    if (!this.newBestScore && this.runStartBestScore > 0 && this.score > this.runStartBestScore) {
+      this.newBestScore = true;
+      this.addFloatingText(this.px, this.py - 46, 'REKOR SKOR BARU!', '#fde047', 1.32, true);
+    }
 
     if (this.comboTimer > 0) {
       this.comboTimer -= dt;
-      if (this.comboTimer <= 0) this.combo = 0;
+      if (this.comboTimer <= 0) {
+        this.combo = 0;
+        this.comboMilestoneAwarded = 0;
+      }
     }
 
     // Pending endless stage transition timer (cleanly tied to sim clock, pause-safe)
@@ -1784,6 +2504,8 @@ export class YokaiGameEngine {
       }
     }
 
+    this.updateEndlessEvents(dt);
+
     // Update uncapped progressive difficulty tier
     const newTier = Math.max(
       this.stageDef.recommendedTier,
@@ -1817,6 +2539,7 @@ export class YokaiGameEngine {
     }
 
     this.updatePlayer(dt);
+    this.updateUltimateWaves(dt);
     this.updateActiveSkills(dt);
     this.updatePendingImpacts(dt);
     this.updatePsychicWeapons(dt);
@@ -1832,11 +2555,14 @@ export class YokaiGameEngine {
     this.updateAmbientParticles(dt);
     this.updateParticles(dt);
 
-    // Smooth damped camera tracking player
-    const targetCamX = this.px;
-    const targetCamY = this.py;
-    this.camX += (targetCamX - this.camX) * Math.min(1, dt * 8.5);
-    this.camY += (targetCamY - this.camY) * Math.min(1, dt * 8.5);
+    // Smooth frame-rate-independent camera tracking with subtle velocity look-ahead
+    const lookX = Math.max(-44, Math.min(44, this.pvx * 0.14));
+    const lookY = Math.max(-32, Math.min(32, this.pvy * 0.12));
+    const targetCamX = this.px + lookX;
+    const targetCamY = this.py + lookY;
+    const camBlend = 1 - Math.exp(-8.8 * dt);
+    this.camX += (targetCamX - this.camX) * camBlend;
+    this.camY += (targetCamY - this.camY) * camBlend;
     this.camX = Math.max(this.viewW / 2, Math.min(WORLD_WIDTH - this.viewW / 2, this.camX));
     this.camY = Math.max(this.viewH / 2, Math.min(WORLD_HEIGHT - this.viewH / 2, this.camY));
 
@@ -1856,14 +2582,14 @@ export class YokaiGameEngine {
   }
 
   private updatePlayer(dt: number) {
-    let ix = 0;
-    let iy = 0;
+    let ix = this.touchMoveX;
+    let iy = this.touchMoveY;
     if (this.keys.has('w') || this.keys.has('arrowup')) iy -= 1;
     if (this.keys.has('s') || this.keys.has('arrowdown')) iy += 1;
     if (this.keys.has('a') || this.keys.has('arrowleft')) ix -= 1;
     if (this.keys.has('d') || this.keys.has('arrowright')) ix += 1;
     const len = Math.hypot(ix, iy);
-    if (len > 0) {
+    if (len > 1) {
       ix /= len;
       iy /= len;
     }
@@ -1909,8 +2635,9 @@ export class YokaiGameEngine {
         });
       }
     } else {
-      const targetVx = ix * this.pStats.moveSpeed;
-      const targetVy = iy * this.pStats.moveSpeed;
+      const speedBonus = (this.shrineBlessTimer > 0 ? 1.2 : 1.0) * (this.dodgeFeverTimer > 0 ? 1.15 : 1.0);
+      const targetVx = ix * this.pStats.moveSpeed * speedBonus;
+      const targetVy = iy * this.pStats.moveSpeed * speedBonus;
       this.pvx += (targetVx - this.pvx) * Math.min(1, dt * 16);
       this.pvy += (targetVy - this.pvy) * Math.min(1, dt * 16);
     }
@@ -2004,16 +2731,20 @@ export class YokaiGameEngine {
     // Auto-aim closest enemy when auto-attack is active or keyboard-only
     if (this.autoAttack || !this.pointerActive) {
       let best: EnemyEntity | null = null;
-      let bestDist = 640;
-      for (const e of this.enemies) {
-        if (e.state === 'ko') continue;
-        const d = Math.hypot(e.x - this.px, e.y - this.py);
-        if (d < bestDist) {
-          bestDist = d;
+      let bestDSq = 640 * 640;
+      this.forEachEnemyInRect(this.px - 640, this.py - 640, this.px + 640, this.py + 640, (e) => {
+        const dx = e.x - this.px;
+        const dy = e.y - this.py;
+        const dSq = dx * dx + dy * dy;
+        if (dSq < bestDSq) {
+          bestDSq = dSq;
           best = e;
         }
+      });
+      if (best) {
+        const t = best as EnemyEntity;
+        return Math.atan2(t.y - this.py, t.x - this.px);
       }
-      if (best) return Math.atan2(best.y - this.py, best.x - this.px);
     }
     if (this.pointerActive) {
       const w = this.screenToWorld(this.mouseScreenX, this.mouseScreenY);
@@ -2024,16 +2755,17 @@ export class YokaiGameEngine {
 
   private findNearestEnemy(maxRange = 680, excludeIds?: Set<number>): EnemyEntity | null {
     let best: EnemyEntity | null = null;
-    let bestDist = maxRange;
-    for (const e of this.enemies) {
-      if (e.state === 'ko') continue;
-      if (excludeIds && excludeIds.has(e.id)) continue;
-      const d = Math.hypot(e.x - this.px, e.y - this.py);
-      if (d < bestDist) {
-        bestDist = d;
+    let bestDSq = maxRange * maxRange;
+    this.forEachEnemyInRect(this.px - maxRange, this.py - maxRange, this.px + maxRange, this.py + maxRange, (e) => {
+      if (excludeIds && excludeIds.has(e.id)) return;
+      const dx = e.x - this.px;
+      const dy = e.y - this.py;
+      const dSq = dx * dx + dy * dy;
+      if (dSq < bestDSq) {
+        bestDSq = dSq;
         best = e;
       }
-    }
+    });
     return best;
   }
 
@@ -2043,17 +2775,32 @@ export class YokaiGameEngine {
       if (p.kind !== 'urn' || p.broken) return;
       if (Math.hypot(p.x - cx, p.y - cy) <= radius + p.radius + 10) {
         p.broken = true;
-        this.spawnBurst(p.x, p.y - 6, '#fde68a', 10, 'spark');
-        soundEngine.hit(false);
+        this.urnsBrokenRun += 1;
+        this.spawnBurst(p.x, p.y - 6, '#d6b48a', 7, 'smoke');
+        this.spawnBurst(p.x, p.y - 8, '#fde68a', 10, 'spark');
+        soundEngine.hit(this.urnsBrokenRun % 5 === 0);
+        const isJackpot = this.urnsBrokenRun % 5 === 0;
         const r = Math.random();
-        if (r < 0.08) {
-          this.pickups.push({ x: p.x, y: p.y, vx: 0, vy: -30, kind: 'magnet', value: 1, life: 45 });
+        if (isJackpot) {
+          this.addFloatingText(p.x, p.y - 22, 'JACKPOT GUCI!', '#fde047', 1.2, true);
+          this.pushPickup({ x: p.x - 10, y: p.y, vx: -55, vy: -85, kind: 'coin', value: Math.round(35 * this.stageDef.coinMult), life: 45 });
+          this.pushPickup({
+            x: p.x + 10,
+            y: p.y,
+            vx: 55,
+            vy: -85,
+            kind: r < 0.55 ? 'heal' : r < 0.8 ? 'magnet' : 'bomb',
+            value: 32,
+            life: 45,
+          });
+        } else if (r < 0.08) {
+          this.pushPickup({ x: p.x, y: p.y, vx: 0, vy: -75, kind: 'magnet', value: 1, life: 45 });
         } else if (r < 0.14) {
-          this.pickups.push({ x: p.x, y: p.y, vx: 0, vy: -30, kind: 'bomb', value: 1, life: 45 });
+          this.pushPickup({ x: p.x, y: p.y, vx: 0, vy: -75, kind: 'bomb', value: 1, life: 45 });
         } else if (r < 0.34) {
-          this.pickups.push({ x: p.x, y: p.y, vx: 0, vy: -25, kind: 'heal', value: 30, life: 40 });
+          this.pushPickup({ x: p.x, y: p.y, vx: 0, vy: -65, kind: 'heal', value: 30, life: 40 });
         } else {
-          this.pickups.push({ x: p.x, y: p.y, vx: (Math.random() - 0.5) * 40, vy: -25, kind: 'coin', value: Math.round(18 * this.stageDef.coinMult), life: 40 });
+          this.pushPickup({ x: p.x, y: p.y, vx: (Math.random() - 0.5) * 65, vy: -68, kind: 'coin', value: Math.round(18 * this.stageDef.coinMult), life: 40 });
         }
       }
     });
@@ -2092,10 +2839,53 @@ export class YokaiGameEngine {
         }
       }
     });
-    this.showBanner('LEDakan SEGEL!', 'Seluruh yokai di sekitar lenyap!', 1.8);
+    this.showBanner('LEDAKAN SEGEL!', 'Seluruh yokai di sekitar lenyap!', 1.8);
   }
 
-  // Vampire Survivors Auto-Cast Active Skills Engine (all 12 anime skills + Evolutions!)
+  private updateUltimateWaves(dt: number) {
+    if (this.shrineDomainWavesLeft <= 0) return;
+    this.shrineDomainTimer -= dt;
+    if (this.shrineDomainTimer <= 0) {
+      this.shrineDomainWavesLeft--;
+      this.shrineDomainTimer = 0.28;
+      soundEngine.slash(0.75 + Math.random() * 0.45, 'katana');
+      this.trauma = Math.min(1, this.trauma + 0.22);
+      const r = 440;
+      const rSq = r * r;
+      const hitList: EnemyEntity[] = [];
+      this.forEachEnemyInRect(this.px - r, this.py - r, this.px + r, this.py + r, (e) => {
+        const dx = e.x - this.px;
+        const dy = e.y - this.py;
+        if (dx * dx + dy * dy <= rSq) hitList.push(e);
+      });
+      for (let i = 0; i < hitList.length; i++) {
+        const e = hitList[i];
+        this.damageEnemy(e, this.shrineDomainDmg, true, e.x - this.px, e.y - this.py, 75);
+      }
+      // Show crisp diagonal Dismantle cuts around player & targeted enemies
+      const cuts = Math.min(8, Math.max(4, hitList.length));
+      for (let k = 0; k < cuts; k++) {
+        const target = hitList[k % Math.max(1, hitList.length)];
+        const sx = target ? target.x + (Math.random() - 0.5) * 40 : this.px + (Math.random() - 0.5) * 460;
+        const sy = target ? target.y + (Math.random() - 0.5) * 40 : this.py + (Math.random() - 0.5) * 320;
+        this.slashes.push({
+          x: sx,
+          y: sy,
+          angle: Math.random() * Math.PI,
+          arc: Math.PI,
+          radius: 90 + Math.random() * 55,
+          life: 0.22,
+          maxLife: 0.22,
+          color: '#ffffff',
+          trailColor: '#ef4444',
+          kind: 'x_cleave',
+          intensity: 4,
+        });
+      }
+    }
+  }
+
+  // Vampire Survivors Auto-Cast Active Skills Engine (all 18 anime skills + Evolutions!)
   private updateActiveSkills(dt: number) {
     // Decay orbital hit cooldowns
     for (const [eid, cd] of this.orbitalHitTimers.entries()) {
@@ -2410,6 +3200,156 @@ export class YokaiGameEngine {
         break;
       }
 
+      case 'black_flash_dash': {
+        soundEngine.thunder();
+        const scanR = area * 1.65;
+        const scanRSq = scanR * scanR;
+        const candidates: EnemyEntity[] = [];
+        this.forEachEnemyInRect(this.px - scanR, this.py - scanR, this.px + scanR, this.py + scanR, (e) => {
+          const dx = e.x - this.px;
+          const dy = e.y - this.py;
+          if (dx * dx + dy * dy <= scanRSq) candidates.push(e);
+        });
+        for (let i = 0; i < count; i++) {
+          const target = candidates.length > 0 ? candidates[i % candidates.length] : null;
+          const tx = target ? target.x : this.px + Math.cos(baseAngle + (i - 0.5) * 0.4) * 140;
+          const ty = target ? target.y - 8 : this.py + Math.sin(baseAngle + (i - 0.5) * 0.4) * 120;
+          this.slashes.push({
+            x: tx,
+            y: ty,
+            angle: Math.random() * Math.PI * 2,
+            arc: Math.PI * 2,
+            radius: inst.evolved ? 95 : 68,
+            life: 0.3,
+            maxLife: 0.3,
+            color: def.color,
+            trailColor: def.secondaryColor,
+            accentColor: def.accentColor,
+            kind: 'black_flash',
+          });
+          this.breakUrnsInRadius(tx, ty, 58);
+          const pad = 82;
+          this.forEachEnemyInRect(tx - pad, ty - pad, tx + pad, ty + pad, (e) => {
+            const dx = e.x - tx;
+            const dy = e.y - ty;
+            if (dx * dx + dy * dy <= (inst.evolved ? 82 : 62) ** 2) {
+              this.damageEnemy(e, Math.round(dmg * 1.5), true, dx, dy, 165);
+              if (def.effect === 'lightning' && Math.random() < 0.55) {
+                this.triggerChainLightning(e, Math.round(dmg * 0.5), '#ef4444');
+              }
+            }
+          });
+        }
+        this.trauma = Math.min(1, this.trauma + 0.14);
+        break;
+      }
+
+      case 'water_dragon': {
+        soundEngine.slash(0.72, 'yari');
+        for (let i = 0; i < count; i++) {
+          if (this.projectiles.length >= MAX_PROJECTILES) break;
+          const a = baseAngle + (count === 1 ? 0 : (i / (count - 1) - 0.5) * 0.58);
+          this.projectiles.push({
+            active: true,
+            fromPlayer: true,
+            x: this.px + Math.cos(a) * 28,
+            y: this.py - 12 + Math.sin(a) * 28,
+            vx: Math.cos(a) * (inst.evolved ? 430 : 370),
+            vy: Math.sin(a) * (inst.evolved ? 430 : 370),
+            radius: Math.max(30, area * 0.32),
+            damage: dmg,
+            isCrit: Math.random() < this.pStats.critChance + 0.12,
+            life: 1.15,
+            maxLife: 1.15,
+            color: def.color,
+            trailColor: def.secondaryColor,
+            secondaryColor: def.accentColor,
+            effect: def.effect,
+            pierceLeft: 28,
+            hitIds: this.acquireHitSet(),
+            returning: false,
+            angle: a,
+            shape: 'dragon',
+          });
+        }
+        break;
+      }
+
+      case 'rasen_spiral': {
+        soundEngine.shoot(0.82, 'beam');
+        for (let i = 0; i < count; i++) {
+          if (this.projectiles.length >= MAX_PROJECTILES) break;
+          const a = baseAngle + (count === 1 ? 0 : (i / (count - 1) - 0.5) * 0.72);
+          this.projectiles.push({
+            active: true,
+            fromPlayer: true,
+            x: this.px + Math.cos(a) * 24,
+            y: this.py - 12 + Math.sin(a) * 24,
+            vx: Math.cos(a) * 285,
+            vy: Math.sin(a) * 285,
+            radius: Math.max(24, area * 0.24),
+            damage: dmg,
+            isCrit: Math.random() < this.pStats.critChance + 0.14,
+            life: 1.4,
+            maxLife: 1.4,
+            color: def.color,
+            trailColor: def.secondaryColor,
+            secondaryColor: def.accentColor,
+            effect: 'vortex',
+            pierceLeft: 18,
+            hitIds: this.acquireHitSet(),
+            returning: false,
+            angle: a,
+            shape: 'rasen',
+          });
+        }
+        break;
+      }
+
+      case 'time_slash': {
+        soundEngine.slash(1.25, 'katana');
+        const scanR = area * 1.45;
+        const scanRSq = scanR * scanR;
+        const targets: EnemyEntity[] = [];
+        this.forEachEnemyInRect(this.px - scanR, this.py - scanR, this.px + scanR, this.py + scanR, (e) => {
+          const dx = e.x - this.px;
+          const dy = e.y - this.py;
+          if (dx * dx + dy * dy <= scanRSq) targets.push(e);
+        });
+        for (let i = 0; i < count; i++) {
+          const pick = targets.length > 0 ? targets[Math.floor(Math.random() * targets.length)] : null;
+          const tx = pick ? pick.x : this.px + Math.cos(baseAngle + (i - 1) * 0.6) * 165;
+          const ty = pick ? pick.y : this.py + Math.sin(baseAngle + (i - 1) * 0.6) * 140;
+          const cutR = inst.evolved ? 115 : 82;
+          this.slashes.push({
+            x: tx,
+            y: ty,
+            angle: 0,
+            arc: Math.PI * 2,
+            radius: cutR,
+            life: 0.36,
+            maxLife: 0.36,
+            color: def.color,
+            trailColor: def.secondaryColor,
+            accentColor: def.accentColor,
+            kind: 'judgment_cut',
+          });
+          this.forEachEnemyInRect(tx - cutR, ty - cutR, tx + cutR, ty + cutR, (e) => {
+            const dx = e.x - tx;
+            const dy = e.y - ty;
+            if (dx * dx + dy * dy <= (cutR + e.radius) ** 2) {
+              e.freezeTimer = Math.max(e.freezeTimer, 0.45);
+              const isCrit = Math.random() < this.pStats.critChance + 0.16;
+              this.damageEnemy(e, isCrit ? Math.round(dmg * 1.55) : dmg, isCrit, dx, dy, 80);
+              if (def.effect === 'lightning' && Math.random() < 0.35) {
+                this.triggerChainLightning(e, Math.round(dmg * 0.45), def.accentColor);
+              }
+            }
+          });
+        }
+        break;
+      }
+
       default: {
         soundEngine.slash(1.15, 'yari');
         for (let i = 0; i < count; i++) {
@@ -2565,9 +3505,149 @@ export class YokaiGameEngine {
     }
 
     // Distinct pattern animations for anime-inspired primary weapons!
-    if (weapon.attackPattern === 'kagune_lash' || weapon.attackPattern === 'zoltraak_beam' || weapon.attackPattern === 'great_cleave') {
+    if (
+      weapon.attackPattern === 'kagune_lash' ||
+      weapon.attackPattern === 'zoltraak_beam' ||
+      weapon.attackPattern === 'great_cleave' ||
+      weapon.attackPattern === 'black_flash_dash' ||
+      weapon.attackPattern === 'water_dragon' ||
+      weapon.attackPattern === 'rasen_spiral' ||
+      weapon.attackPattern === 'time_slash'
+    ) {
       const { damage, isCrit } = calculateAttackDamage(weapon, wLevel, this.pStats, Math.random(), 0.94 + Math.random() * 0.16);
       const areaReach = weapon.range * this.pStats.areaMult;
+      if (weapon.attackPattern === 'black_flash_dash') {
+        soundEngine.thunder();
+        const strikes = Math.min(5, Math.max(2, Math.ceil(totalCount * 0.7)));
+        for (let i = 0; i < strikes; i++) {
+          const a = angle + (strikes === 1 ? 0 : (i / (strikes - 1) - 0.5) * 0.7);
+          const dist = Math.min(areaReach, 90 + i * 44);
+          const tx = this.px + Math.cos(a) * dist;
+          const ty = this.py - 10 + Math.sin(a) * dist;
+          this.slashes.push({
+            x: tx,
+            y: ty,
+            angle: a,
+            arc: Math.PI * 2,
+            radius: 68 * Math.min(1.5, this.pStats.areaMult),
+            life: 0.28,
+            maxLife: 0.28,
+            color: weapon.color,
+            trailColor: weapon.trailColor,
+            accentColor: '#fda4af',
+            kind: 'black_flash',
+          });
+          this.forEachEnemyInRect(tx - 84, ty - 84, tx + 84, ty + 84, (e) => {
+            const dx = e.x - tx;
+            const dy = e.y - ty;
+            if (dx * dx + dy * dy <= 70 * 70) {
+              this.damageEnemy(e, isCrit ? Math.round(damage * 1.4) : damage, isCrit, dx, dy, weapon.knockback);
+            }
+          });
+          this.breakUrnsInRadius(tx, ty, 54);
+        }
+        return;
+      }
+      if (weapon.attackPattern === 'water_dragon') {
+        soundEngine.slash(0.76, 'yari');
+        const dragons = Math.min(4, Math.max(1, Math.ceil(totalCount * 0.6)));
+        for (let i = 0; i < dragons; i++) {
+          if (this.projectiles.length >= MAX_PROJECTILES) break;
+          const a = angle + (dragons === 1 ? 0 : (i / (dragons - 1) - 0.5) * 0.5);
+          this.projectiles.push({
+            active: true,
+            fromPlayer: true,
+            x: this.px + Math.cos(a) * 24,
+            y: this.py - 10 + Math.sin(a) * 24,
+            vx: Math.cos(a) * 410,
+            vy: Math.sin(a) * 410,
+            radius: 36 * Math.min(1.5, this.pStats.areaMult),
+            damage,
+            isCrit,
+            life: 1.0,
+            maxLife: 1.0,
+            color: weapon.color,
+            trailColor: weapon.trailColor,
+            secondaryColor: '#e0f2fe',
+            weapon,
+            effect: weapon.effect,
+            pierceLeft: 24,
+            hitIds: this.acquireHitSet(),
+            returning: false,
+            angle: a,
+            shape: 'dragon',
+          });
+        }
+        return;
+      }
+      if (weapon.attackPattern === 'rasen_spiral') {
+        soundEngine.shoot(0.84, 'beam');
+        const orbs = Math.min(4, Math.max(1, Math.ceil(totalCount * 0.6)));
+        for (let i = 0; i < orbs; i++) {
+          if (this.projectiles.length >= MAX_PROJECTILES) break;
+          const a = angle + (orbs === 1 ? 0 : (i / (orbs - 1) - 0.5) * 0.55);
+          this.projectiles.push({
+            active: true,
+            fromPlayer: true,
+            x: this.px + Math.cos(a) * 22,
+            y: this.py - 10 + Math.sin(a) * 22,
+            vx: Math.cos(a) * 320,
+            vy: Math.sin(a) * 320,
+            radius: 26 * Math.min(1.5, this.pStats.areaMult),
+            damage,
+            isCrit,
+            life: 1.25,
+            maxLife: 1.25,
+            color: weapon.color,
+            trailColor: weapon.trailColor,
+            secondaryColor: '#ffffff',
+            weapon,
+            effect: 'vortex',
+            pierceLeft: 18,
+            hitIds: this.acquireHitSet(),
+            returning: false,
+            angle: a,
+            shape: 'rasen',
+          });
+        }
+        return;
+      }
+      if (weapon.attackPattern === 'time_slash') {
+        soundEngine.slash(1.22, 'katana');
+        const cuts = Math.min(5, Math.max(2, Math.ceil(totalCount * 0.7)));
+        for (let i = 0; i < cuts; i++) {
+          const a = angle + (cuts === 1 ? 0 : (i / (cuts - 1) - 0.5) * 0.85);
+          const dist = Math.min(areaReach, 95 + i * 38);
+          const tx = this.px + Math.cos(a) * dist;
+          const ty = this.py - 8 + Math.sin(a) * dist;
+          const cutR = 76 * Math.min(1.45, this.pStats.areaMult);
+          this.slashes.push({
+            x: tx,
+            y: ty,
+            angle: 0,
+            arc: Math.PI * 2,
+            radius: cutR,
+            life: 0.34,
+            maxLife: 0.34,
+            color: weapon.color,
+            trailColor: '#1e1b4b',
+            accentColor: '#ffffff',
+            kind: 'judgment_cut',
+          });
+          this.forEachEnemyInRect(tx - cutR, ty - cutR, tx + cutR, ty + cutR, (e) => {
+            const dx = e.x - tx;
+            const dy = e.y - ty;
+            if (dx * dx + dy * dy <= (cutR + e.radius) ** 2) {
+              this.damageEnemy(e, damage, isCrit, dx, dy, weapon.knockback);
+              if (weapon.effect === 'lightning' && Math.random() < 0.3) {
+                this.triggerChainLightning(e, Math.round(damage * 0.45), weapon.color);
+              }
+            }
+          });
+          this.breakUrnsInRadius(tx, ty, cutR * 0.65);
+        }
+        return;
+      }
       if (weapon.attackPattern === 'kagune_lash') {
         soundEngine.slash(0.82, 'kagune');
         const whips = Math.min(6, Math.max(2, totalCount));
@@ -3226,8 +4306,46 @@ export class YokaiGameEngine {
     e.vy += (dy / dist) * kb;
 
     this.combo += 1;
-    this.comboTimer = 2.6;
+    if (this.combo > this.maxComboRun) {
+      this.maxComboRun = this.combo;
+      if (!this.newBestCombo && this.runStartBestCombo >= 15 && this.maxComboRun > this.runStartBestCombo) {
+        this.newBestCombo = true;
+        this.addFloatingText(this.px, this.py - 56, 'REKOR KOMBO BARU!', '#fde047', 1.35, true);
+      }
+    }
+    this.comboTimer = 2.85;
     this.pSpirit = Math.min(this.pMaxSpirit, this.pSpirit + (e.isBoss ? 3.5 : 2.2));
+
+    // Tangible Combo Milestone Rewards (25 / 50 / 100 / 200...)
+    const nextMilestone =
+      this.comboMilestoneAwarded === 0
+        ? 25
+        : this.comboMilestoneAwarded === 25
+        ? 50
+        : this.comboMilestoneAwarded + 50;
+    if (this.combo >= nextMilestone) {
+      this.comboMilestoneAwarded = nextMilestone;
+      const bonusCoins = Math.round((15 + nextMilestone * 0.45) * this.pStats.coinMult);
+      this.runCoins += bonusCoins;
+      this.save.coins += bonusCoins;
+      this.saveDirty = true;
+      this.pSpirit = Math.min(this.pMaxSpirit, this.pSpirit + 15);
+      soundEngine.comboMilestone(nextMilestone);
+      this.slashes.push({
+        x: this.px,
+        y: this.py,
+        angle: 0,
+        arc: Math.PI * 2,
+        radius: 95,
+        life: 0.34,
+        maxLife: 0.34,
+        color: '#fde047',
+        trailColor: '#fb7185',
+        kind: 'mandala_burst',
+        intensity: 2,
+      });
+      this.addFloatingText(this.px, this.py - 40, `KOMBO ×${nextMilestone}! +${bonusCoins}`, '#fde047', 1.32, true);
+    }
 
     soundEngine.hit(isCrit);
     this.addFloatingText(
@@ -3281,26 +4399,37 @@ export class YokaiGameEngine {
         case 'lightning':
           this.triggerChainLightning(e, Math.round(dmg * 0.6), weapon.trailColor);
           break;
-        case 'vortex':
-          for (const other of this.enemies) {
-            if (other.id === e.id || other.state === 'ko' || other.isBoss) continue;
-            const d2 = Math.hypot(e.x - other.x, e.y - other.y);
-            if (d2 < 140 && d2 > 4) {
-              other.vx += ((e.x - other.x) / d2) * 180;
-              other.vy += ((e.y - other.y) / d2) * 180;
+        case 'vortex': {
+          const vr = 140;
+          const vrSq = vr * vr;
+          this.forEachEnemyInRect(e.x - vr, e.y - vr, e.x + vr, e.y + vr, (other) => {
+            if (other.id === e.id || other.isBoss) return;
+            const dx2 = e.x - other.x;
+            const dy2 = e.y - other.y;
+            const dSq2 = dx2 * dx2 + dy2 * dy2;
+            if (dSq2 < vrSq && dSq2 > 16) {
+              const d2 = Math.sqrt(dSq2);
+              other.vx += (dx2 / d2) * 180;
+              other.vy += (dy2 / d2) * 180;
             }
-          }
+          });
           break;
-        case 'nova':
+        }
+        case 'nova': {
           this.spawnBurst(e.x, e.y, weapon.trailColor, 14, 'ember');
-          for (const other of this.enemies) {
-            if (other.id === e.id || other.state === 'ko') continue;
-            if (Math.hypot(e.x - other.x, e.y - other.y) < 92) {
+          const nr = 92;
+          const nrSq = nr * nr;
+          this.forEachEnemyInRect(e.x - nr, e.y - nr, e.x + nr, e.y + nr, (other) => {
+            if (other.id === e.id) return;
+            const dx2 = e.x - other.x;
+            const dy2 = e.y - other.y;
+            if (dx2 * dx2 + dy2 * dy2 < nrSq) {
               other.hp -= Math.round(dmg * 0.35);
               other.hitFlash = 0.06;
             }
-          }
+          });
           break;
+        }
         default:
           break;
       }
@@ -3356,7 +4485,7 @@ export class YokaiGameEngine {
     }
     this.releaseHitSet(hit);
     if (points.length >= 2) {
-      this.lightnings.push({ points, life: 0.16, maxLife: 0.16, color });
+      this.lightnings.push({ points, life: 0.16, maxLife: 0.16, color, seed: Math.random() * 1000 });
     }
   }
 
@@ -3375,12 +4504,16 @@ export class YokaiGameEngine {
       this.screenFlashColor = '#fde047';
       this.bossesDefeatedThisRun += 1;
       this.stageBossesDefeated += 1;
-      const bonusScore = e.bossDef.tier * 500 * (1 + (this.stageDef.loopLevel ?? 0));
+      const curseCoinMult = 1 + this.curseLevel * 0.25;
+      const curseScoreMult = 1 + this.curseLevel * 0.15;
+      const eventCoinMult = this.activeEvent === 'blood_moon_frenzy' ? 1.5 : 1;
+      const eventScoreMult = this.activeEvent === 'blood_moon_frenzy' ? 1.5 : 1;
+      const bonusScore = Math.round(e.bossDef.tier * 500 * (1 + (this.stageDef.loopLevel ?? 0)) * curseScoreMult * eventScoreMult);
       this.score += bonusScore;
       this.kills += 1;
       this.stageKills += 1;
 
-      const coinGain = Math.round(e.bossDef.coins * this.pStats.coinMult * this.stageDef.coinMult);
+      const coinGain = Math.round(e.bossDef.coins * this.pStats.coinMult * this.stageDef.coinMult * curseCoinMult * eventCoinMult);
       this.runCoins += coinGain;
       this.save.coins += coinGain;
       this.save.defeatedBosses[e.bossDef.id] = (this.save.defeatedBosses[e.bossDef.id] ?? 0) + 1;
@@ -3403,12 +4536,26 @@ export class YokaiGameEngine {
       this.gainXp(Math.round(e.bossDef.xp * (1 + (this.stageDef.loopLevel ?? 0) * 0.22)));
       this.spawnBurst(e.x, e.y, e.bossDef.accentColor, 42, 'spark');
       this.spawnBurst(e.x, e.y, '#fb7185', 26, 'petal');
-      this.pushPickup({ x: e.x, y: e.y, vx: 0, vy: -30, kind: 'chest', value: 1, life: 60 });
-      this.pushPickup({ x: e.x + 28, y: e.y, vx: 20, vy: -20, kind: 'magnet', value: 1, life: 60 });
+      // Celebratory boss jackpot fountain!
+      this.pushPickup({ x: e.x, y: e.y, vx: 0, vy: -95, kind: 'chest', value: 1, life: 60 });
+      this.pushPickup({ x: e.x + 28, y: e.y, vx: 40, vy: -80, kind: 'magnet', value: 1, life: 60 });
+      const fountainCoins = 8;
+      for (let k = 0; k < fountainCoins; k++) {
+        const fa = (k / fountainCoins) * Math.PI * 2;
+        this.pushPickup({
+          x: e.x,
+          y: e.y,
+          vx: Math.cos(fa) * 140,
+          vy: Math.sin(fa) * 115 - 40,
+          kind: k % 2 === 0 ? 'coin' : 'xp',
+          value: k % 2 === 0 ? Math.max(8, Math.round(coinGain * 0.08)) : Math.max(12, Math.round(e.bossDef.xp * 0.06)),
+          life: 45,
+        });
+      }
       this.showBanner(
         isStageFinal ? `STAGE ${this.stageDef.id} TAKLUK!` : `${e.bossDef.name} DIKALAHKAN!`,
         isStageFinal
-          ? `Melaju ke Stage ${this.stageDef.id + 1} · Musuh lebih kuat!`
+          ? `Melaju ke Stage ${this.stageDef.id + 1} · Semua harta ditarik otomatis!`
           : `+${coinGain} Magatama · Peti Pusaka & +1 Reroll!`,
         3.2
       );
@@ -3419,7 +4566,9 @@ export class YokaiGameEngine {
         this.runCoins += clearBonus;
         persistSave(this.save);
         this.onSaveUpdate({ ...this.save });
-        this.stageTransitionTimer = 1.25;
+        // Give player 2.8s victory sweep + vacuum all loot so nothing is ever lost!
+        this.magnetPullTimer = 2.8;
+        this.stageTransitionTimer = 2.8;
       }
       this.emitHud();
       return;
@@ -3429,30 +4578,64 @@ export class YokaiGameEngine {
       soundEngine.kill(this.combo);
       this.kills += 1;
       this.stageKills += 1;
-      const eliteBonus = e.isElite ? 6 : 1;
-      this.score += (12 + e.ghostDef.tier * 8) * eliteBonus * Math.min(5, 1 + Math.floor(this.combo / 12));
-      if (e.isElite && this.eliteHitstopCd <= 0) {
-        this.hitstop = Math.max(this.hitstop, 0.024);
+      const curseCoinMult = 1 + this.curseLevel * 0.25;
+      const curseScoreMult = 1 + this.curseLevel * 0.15;
+      const eventCoinMult = this.activeEvent === 'blood_moon_frenzy' ? 1.5 : 1;
+      const eventScoreMult = this.activeEvent === 'blood_moon_frenzy' ? 1.5 : 1;
+      const eliteBonus = e.isElite ? 6 : e.isGolden ? 8 : 1;
+      this.score += Math.round(
+        (12 + e.ghostDef.tier * 8) *
+          eliteBonus *
+          Math.min(5, 1 + Math.floor(this.combo / 12)) *
+          curseScoreMult *
+          eventScoreMult
+      );
+      if ((e.isElite || e.isGolden) && this.eliteHitstopCd <= 0) {
+        this.hitstop = Math.max(this.hitstop, e.isGolden ? 0.032 : 0.024);
         this.eliteHitstopCd = 0.85;
       }
-      this.spawnBurst(e.x, e.y, e.isElite ? '#fde047' : e.ghostDef.primaryColor, e.isElite ? 18 : 7, 'spark');
+      this.spawnBurst(
+        e.x,
+        e.y,
+        e.isGolden || e.isElite ? '#fde047' : e.ghostDef.primaryColor,
+        e.isGolden || e.isElite ? 20 : 7,
+        'spark'
+      );
       if (e.isElite) this.spawnBurst(e.x, e.y, '#f43f5e', 12, 'petal');
 
       const prevCount = this.save.discoveredGhosts[e.ghostDef.id] ?? 0;
       this.save.discoveredGhosts[e.ghostDef.id] = prevCount + 1;
       this.saveDirty = true;
 
-      // Drops: XP orb + Magatama coin + rare heal/magnet/bomb + Elite Treasure Chest!
+      // Drops: XP orb + Magatama coin + rare heal/magnet/bomb + Elite Treasure Chest / Golden Jackpot!
       this.pushPickup({
         x: e.x + (Math.random() - 0.5) * 14,
         y: e.y + (Math.random() - 0.5) * 14,
         vx: (Math.random() - 0.5) * 65,
         vy: (Math.random() - 0.5) * 65,
         kind: 'xp',
-        value: Math.round(e.ghostDef.xp * (e.isElite ? 3.5 : 1)),
+        value: Math.round(e.ghostDef.xp * (e.isElite ? 3.5 : e.isGolden ? 3.0 : 1)),
         life: 32,
       });
-      if (e.isElite) {
+      if (e.isGolden) {
+        const coinVal = Math.max(8, Math.round(e.ghostDef.coins * 1.6 * this.pStats.coinMult * this.stageDef.coinMult * curseCoinMult));
+        for (let k = 0; k < 6; k++) {
+          const fa = (k / 6) * Math.PI * 2;
+          this.pushPickup({
+            x: e.x,
+            y: e.y,
+            vx: Math.cos(fa) * 110,
+            vy: Math.sin(fa) * 95 - 25,
+            kind: 'coin',
+            value: coinVal,
+            life: 40,
+          });
+        }
+        if (Math.random() < 0.65) {
+          this.pushPickup({ x: e.x + 16, y: e.y, vx: 20, vy: -30, kind: 'magnet', value: 1, life: 45 });
+        }
+        this.addFloatingText(e.x, e.y - 26, 'JACKPOT EMAS!', '#fde047', 1.38, true);
+      } else if (e.isElite) {
         const dropsChest = Math.random() < (this.stageDef.milestone === 'calamity' ? 0.6 : 0.45);
         if (dropsChest) {
           this.pushPickup({ x: e.x, y: e.y - 8, vx: 0, vy: -35, kind: 'chest', value: 1, life: 60 });
@@ -3464,7 +4647,7 @@ export class YokaiGameEngine {
             vx: 0,
             vy: -30,
             kind: 'coin',
-            value: Math.round(e.ghostDef.coins * 5 * this.pStats.coinMult * this.stageDef.coinMult),
+            value: Math.round(e.ghostDef.coins * 5 * this.pStats.coinMult * this.stageDef.coinMult * curseCoinMult * eventCoinMult),
             life: 40,
           });
           this.addFloatingText(e.x, e.y - 24, 'ELIT TUMBANG!', '#fbbf24', 1.15, true);
@@ -3480,7 +4663,7 @@ export class YokaiGameEngine {
             vx: (Math.random() - 0.5) * 70,
             vy: (Math.random() - 0.5) * 70,
             kind: 'coin',
-            value: Math.round(e.ghostDef.coins * this.pStats.coinMult * this.stageDef.coinMult),
+            value: Math.round(e.ghostDef.coins * this.pStats.coinMult * this.stageDef.coinMult * curseCoinMult * eventCoinMult),
             life: 28,
           });
         }
@@ -3512,13 +4695,48 @@ export class YokaiGameEngine {
 
   private gainXp(amount: number) {
     const synergyXp = this.cachedSynergy.xpMult;
-    this.pXp += amount * this.pStats.xpMult * this.stageDef.xpMult * synergyXp;
-    const req = getXpToNextLevel(this.pLevel);
-    if (this.pXp >= req) {
-      this.pXp -= req;
+    const curseXpMult = 1 + this.curseLevel * 0.18;
+    const eventXpMult = this.activeEvent === 'blood_moon_frenzy' ? 1.5 : 1;
+    this.pXp += amount * this.pStats.xpMult * this.stageDef.xpMult * synergyXp * curseXpMult * eventXpMult;
+    // Count how many levels were earned so massive boss XP bursts chain cleanly!
+    let leveled = 0;
+    while (this.pXp >= getXpToNextLevel(this.pLevel + leveled)) {
+      this.pXp -= getXpToNextLevel(this.pLevel + leveled);
+      leveled += 1;
+      if (leveled >= 5) break;
+    }
+    if (leveled > 0) {
+      if (this.phase === 'levelup' || this.phase === 'chest') {
+        this.pendingLevelUps += leveled;
+        return;
+      }
+      this.pendingLevelUps += Math.max(0, leveled - 1);
       this.pLevel += 1;
+      // Clutch milestone every 5 levels: +1 reroll, brief safety invuln, and small heal!
+      if (this.pLevel % 5 === 0) {
+        this.rerollsLeft += 1;
+        this.pInvuln = Math.max(this.pInvuln, 1.2);
+        this.pHp = Math.min(this.pStats.maxHp, this.pHp + Math.round(this.pStats.maxHp * 0.12));
+        this.addFloatingText(this.px, this.py - 56, '+1 REROLL & PULIH!', '#34d399', 1.28, true);
+      }
       soundEngine.levelUp();
-      this.spawnBurst(this.px, this.py, '#fde047', 28, 'spark');
+      this.screenFlash = 0.28;
+      this.screenFlashColor = '#fde047';
+      this.slashes.push({
+        x: this.px,
+        y: this.py,
+        angle: 0,
+        arc: Math.PI * 2,
+        radius: 145,
+        life: 0.42,
+        maxLife: 0.42,
+        color: '#fde047',
+        trailColor: '#38bdf8',
+        kind: 'mandala_burst',
+        intensity: 3,
+      });
+      this.spawnBurst(this.px, this.py, '#fde047', 32, 'spark');
+      this.addFloatingText(this.px, this.py - 36, `LEVEL ${this.pLevel}!`, '#fde047', 1.4, true);
       this.draftChoices = rollDraftChoices(this.activeSkills, this.maxActiveSkills, this.pStats.luckPct);
       this.phase = 'levelup';
       this.keys.clear();
@@ -3533,31 +4751,52 @@ export class YokaiGameEngine {
     let pumped = 0;
     while (this.pendingGhostSpawns.length > 0 && pumped < 2) {
       const q = this.pendingGhostSpawns.shift()!;
-      this.spawnGhostAt(q.x, q.y, q.tierOverride, q.isElite ?? false);
+      this.spawnGhostAt(q.x, q.y, q.tierOverride, q.isElite ?? false, q.isGolden ?? false);
       pumped++;
     }
 
     let aliveNormal = 0;
+    let aliveGolden = 0;
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
-      if (!e.isBoss && e.state !== 'ko') aliveNormal++;
+      if (!e.isBoss && e.state !== 'ko') {
+        aliveNormal++;
+        if (e.isGolden) aliveGolden++;
+      }
     }
-    const maxNormal = Math.min(108, Math.round((22 + this.stageWaveCount * 8 + this.difficultyTier * 2.2) * Math.min(2.4, this.stageDef.spawnRateMult)));
+    const curseSpawnMult = 1 + this.curseLevel * 0.1;
+    const eventSpawnMult = this.activeEvent === 'blood_moon_frenzy' ? 1.55 : 1;
+    const maxNormal = Math.min(
+      120,
+      Math.round((22 + this.stageWaveCount * 8 + this.difficultyTier * 2.2) * Math.min(2.4, this.stageDef.spawnRateMult) * eventSpawnMult)
+    );
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0 && aliveNormal + this.pendingGhostSpawns.length < maxNormal) {
-      const rate = Math.max(0.24, (1.15 - this.stageWaveCount * 0.06 - this.difficultyTier * 0.024) / this.stageDef.spawnRateMult);
+      const rate = Math.max(
+        0.2,
+        (1.15 - this.stageWaveCount * 0.06 - this.difficultyTier * 0.024) /
+          (this.stageDef.spawnRateMult * curseSpawnMult * eventSpawnMult)
+      );
       this.spawnTimer = rate;
-      const count = Math.min(12, 2 + Math.floor(this.stageWaveCount * 0.65) + Math.floor(this.difficultyTier * 0.22));
-      const eliteChance = Math.min(0.22, (this.stageWaveCount >= 2 ? 0.035 : 0.01) + (this.stageDef.loopLevel ?? 0) * 0.035);
+      const count = Math.min(14, 2 + Math.floor(this.stageWaveCount * 0.65) + Math.floor(this.difficultyTier * 0.22));
+      const eliteChance = Math.min(
+        0.25,
+        (this.stageWaveCount >= 2 ? 0.035 : 0.01) +
+          (this.stageDef.loopLevel ?? 0) * 0.035 +
+          (this.activeEvent === 'elite_ambush' ? 0.08 : 0)
+      );
       for (let i = 0; i < count; i++) {
         const a = Math.random() * Math.PI * 2;
         const dist = Math.max(this.viewW, this.viewH) * 0.5 + 75 + Math.random() * 140;
         const sx = this.px + Math.cos(a) * dist;
         const sy = this.py + Math.sin(a) * dist;
+        const wantGold = this.activeEvent === 'treasure_rush' && aliveGolden < 6 && Math.random() < 0.38;
+        const wantElite = !wantGold && Math.random() < eliteChance;
+        if (wantGold) aliveGolden++;
         if (i < 2) {
-          this.spawnGhostAt(sx, sy, undefined, Math.random() < eliteChance);
+          this.spawnGhostAt(sx, sy, undefined, wantElite, wantGold);
         } else {
-          this.pendingGhostSpawns.push({ x: sx, y: sy, isElite: Math.random() < eliteChance });
+          this.pendingGhostSpawns.push({ x: sx, y: sy, isElite: wantElite, isGolden: wantGold });
         }
       }
     }
@@ -4006,9 +5245,18 @@ export class YokaiGameEngine {
 
   private finishRun(outcome: 'victory' | 'defeat') {
     this.outcome = outcome;
-    this.save.bestScore = Math.max(this.save.bestScore, this.score);
+    const roundedScore = Math.round(this.score);
+    const roundedTime = Math.floor(this.elapsed);
+    this.newBestScore = this.newBestScore || roundedScore > this.runStartBestScore;
+    this.newBestTime = this.newBestTime || roundedTime > Math.floor(this.runStartBestTime);
+    this.newBestStage = this.newBestStage || this.stageDef.id > this.runStartBestStage;
+    this.newBestCombo = this.newBestCombo || this.maxComboRun > this.runStartBestCombo;
+    this.save.bestScore = Math.max(this.save.bestScore, roundedScore);
     this.save.bestTier = Math.max(this.save.bestTier, this.difficultyTier);
     this.save.bestKills = Math.max(this.save.bestKills, this.kills);
+    this.save.bestTimeSec = Math.max(this.save.bestTimeSec, roundedTime);
+    this.save.bestStage = Math.max(this.save.bestStage, this.stageDef.id);
+    this.save.bestCombo = Math.max(this.save.bestCombo, this.maxComboRun);
     persistSave(this.save);
     this.onSaveUpdate({ ...this.save });
     this.phase = 'gameover';
@@ -4086,12 +5334,30 @@ export class YokaiGameEngine {
       p.y += p.vy * dt;
       p.angle = Math.atan2(p.vy, p.vx);
 
+      // Vortex suction pull for Rasen-Cakra and Hollow Purple orbs!
+      if (p.fromPlayer && (p.shape === 'rasen' || p.shape === 'hollow_purple')) {
+        const pullR = p.shape === 'hollow_purple' ? 210 : 128;
+        const pullRSq = pullR * pullR;
+        const pullStr = p.shape === 'hollow_purple' ? 320 : 195;
+        this.forEachEnemyInRect(p.x - pullR, p.y - pullR, p.x + pullR, p.y + pullR, (e) => {
+          const dx = p.x - e.x;
+          const dy = p.y - e.y;
+          const dSq = dx * dx + dy * dy;
+          if (dSq > 16 && dSq < pullRSq) {
+            const d = Math.sqrt(dSq);
+            const f = e.isBoss ? 0.25 : 1;
+            e.x += (dx / d) * pullStr * f * dt;
+            e.y += (dy / d) * pullStr * f * dt;
+          }
+        });
+      }
+
       if (Math.random() < dt * 20) {
         this.spawnParticle(p.x, p.y, -p.vx * 0.08, -p.vy * 0.08, p.fromPlayer ? 3 : 2.5, p.trailColor, 0.16, 'spark');
       }
 
       if (p.fromPlayer) {
-        if ((p.shape === 'wave' || p.shape === 'blade') && Math.random() < dt * 15) {
+        if ((p.shape === 'wave' || p.shape === 'blade' || p.shape === 'dragon' || p.shape === 'hollow_purple') && Math.random() < dt * 15) {
           this.breakUrnsInRadius(p.x, p.y, p.radius);
         }
         let destroyed = false;
@@ -4155,7 +5421,30 @@ export class YokaiGameEngine {
         const hitR = 12 + p.radius;
         const ddx = this.px - p.x;
         const ddy = this.py - p.y;
-        if (ddx * ddx + ddy * ddy < hitR * hitR) {
+        const dSq = ddx * ddx + ddy * ddy;
+        // Perfect Dodge / Graze reward when dashing cleanly through danger!
+        if (this.dashTimer > 0 && this.perfectDodgeCd <= 0 && dSq < (hitR + 28) * (hitR + 28)) {
+          this.perfectDodgeCd = 0.65;
+          this.dodgeFeverTimer = 2.6;
+          this.pSpirit = Math.min(this.pMaxSpirit, this.pSpirit + 18);
+          this.hitstop = Math.max(this.hitstop, 0.032);
+          soundEngine.perfectDodge();
+          this.slashes.push({
+            x: this.px,
+            y: this.py,
+            angle: 0,
+            arc: Math.PI * 2,
+            radius: 58,
+            life: 0.28,
+            maxLife: 0.28,
+            color: '#7dd3fc',
+            trailColor: '#fde047',
+            kind: 'mandala_burst',
+            intensity: 2,
+          });
+          this.spawnBurst(this.px, this.py, '#7dd3fc', 14, 'spark');
+          this.addFloatingText(this.px, this.py - 30, 'DASH SEMPURNA! +18 SPIRIT', '#7dd3fc', 1.25, true);
+        } else if (dSq < hitR * hitR) {
           this.hurtPlayer(p.damage, p.x, p.y);
           this.releaseHitSet(p.hitIds);
           this.projectiles.splice(i, 1);
@@ -4183,6 +5472,7 @@ export class YokaiGameEngine {
   }
 
   private updatePickups(dt: number) {
+    const vacuumActive = this.magnetPullTimer > 0;
     for (let i = this.pickups.length - 1; i >= 0; i--) {
       const p = this.pickups[i];
       p.life -= dt;
@@ -4193,41 +5483,60 @@ export class YokaiGameEngine {
       const dx = this.px - p.x;
       const dy = this.py - p.y;
       const d = Math.hypot(dx, dy);
-      if (d < this.pStats.magnetRange && d > 1) {
-        const pull = 360 + (1 - d / this.pStats.magnetRange) * 280;
-        p.vx += (dx / d) * pull * dt * 6;
-        p.vy += (dy / d) * pull * dt * 6;
+      if (vacuumActive && (p.kind === 'xp' || p.kind === 'coin' || p.kind === 'heal')) {
+        // Real sweeping vortex vacuum pull across the whole map!
+        const speed = 780 + Math.min(480, d * 0.55);
+        if (d > 1) {
+          p.vx += ((dx / d) * speed - p.vx) * Math.min(1, dt * 11);
+          p.vy += ((dy / d) * speed - p.vy) * Math.min(1, dt * 11);
+        }
+      } else if (d < this.pStats.magnetRange && d > 1) {
+        const pull = 380 + (1 - d / this.pStats.magnetRange) * 320;
+        p.vx += (dx / d) * pull * dt * 6.5;
+        p.vy += (dy / d) * pull * dt * 6.5;
       }
       p.x += p.vx * dt;
       p.y += p.vy * dt;
-      p.vx *= Math.pow(0.08, dt);
-      p.vy *= Math.pow(0.08, dt);
+      const damp = vacuumActive && (p.kind === 'xp' || p.kind === 'coin') ? 0.45 : 0.08;
+      p.vx *= Math.pow(damp, dt);
+      p.vy *= Math.pow(damp, dt);
 
-      if (d < 26) {
+      if (d < 28) {
         soundEngine.pickup(p.kind);
         if (p.kind === 'xp') {
+          this.spawnBurst(this.px, this.py - 8, '#38bdf8', 2, 'spark');
           this.gainXp(p.value);
         } else if (p.kind === 'coin') {
           this.runCoins += p.value;
           this.save.coins += p.value;
           this.saveDirty = true;
+          this.spawnBurst(this.px, this.py - 8, '#fde047', 3, 'spark');
+          if (p.value >= 25) {
+            this.addFloatingText(this.px, this.py - 22, `+${p.value}`, '#fde047', 1.0, false);
+          }
         } else if (p.kind === 'heal') {
           this.pHp = Math.min(this.pStats.maxHp, this.pHp + p.value);
-          this.addFloatingText(this.px, this.py - 20, `+${p.value} HP`, '#6ee7b7', 1.0, false);
+          this.pGhostHp = Math.max(this.pGhostHp, this.pHp);
+          this.spawnBurst(this.px, this.py - 6, '#34d399', 10, 'spark');
+          this.addFloatingText(this.px, this.py - 22, `+${p.value} HP`, '#6ee7b7', 1.08, false);
         } else if (p.kind === 'magnet') {
-          // Pull every single XP & coin orb on the map straight into the hunter!
-          for (const other of this.pickups) {
-            if (other.kind === 'xp' || other.kind === 'coin') {
-              const odx = this.px - other.x;
-              const ody = this.py - other.y;
-              const od = Math.max(1, Math.hypot(odx, ody));
-              other.vx = (odx / od) * 900;
-              other.vy = (ody / od) * 900;
-              other.x = this.px + (Math.random() - 0.5) * 80;
-              other.y = this.py + (Math.random() - 0.5) * 80;
-            }
-          }
-          this.addFloatingText(this.px, this.py - 28, 'MAGNET ROH!', '#38bdf8', 1.25, true);
+          // Trigger glorious sweeping vortex pull instead of teleporting orbs!
+          this.magnetPullTimer = 2.6;
+          this.slashes.push({
+            x: this.px,
+            y: this.py,
+            angle: 0,
+            arc: Math.PI * 2,
+            radius: 170,
+            life: 0.42,
+            maxLife: 0.42,
+            color: '#38bdf8',
+            trailColor: '#e0f2fe',
+            kind: 'mandala_burst',
+            intensity: 2,
+          });
+          this.spawnBurst(this.px, this.py, '#38bdf8', 18, 'spark');
+          this.addFloatingText(this.px, this.py - 28, 'MAGNET ROH!', '#38bdf8', 1.28, true);
         } else if (p.kind === 'bomb') {
           this.triggerBombNova();
         } else if (p.kind === 'chest') {
@@ -4392,8 +5701,14 @@ export class YokaiGameEngine {
     const activeBoss = this.enemies.find((e) => e.isBoss && e.state !== 'ko');
     const nextBossIdx = getNextUnbeatenBossIndex(this.save.defeatedBosses);
     const nextBossDef = getBossByIndex(nextBossIdx);
-    const nearShrine = this.world.shrines.some((s) => Math.hypot(this.px - s.x, this.py - s.y) < 75);
+    const nearbyShrineObj = this.world.shrines.find((s) => Math.hypot(this.px - s.x, this.py - s.y) < 75);
+    const nearShrine = Boolean(nearbyShrineObj);
+    const nearShrineCooldownSec = nearbyShrineObj ? Math.ceil(this.shrineCooldowns.get(nearbyShrineObj.id) ?? 0) : 0;
     const nearAltar = this.world.bossAltars.find((a) => Math.hypot(this.px - a.x, this.py - a.y) < 95);
+    const stageKillGoal =
+      this.stageDef.id >= 6
+        ? 65 + Math.min(75, Math.floor(this.stageDef.id * 1.4))
+        : (this.stageBossesDefeated + 1) * (38 + this.stageDef.id * 10);
     let aliveEnemies = 0;
     for (let i = 0; i < this.enemies.length; i++) {
       if (this.enemies[i].state !== 'ko') aliveEnemies++;
@@ -4415,6 +5730,9 @@ export class YokaiGameEngine {
         bonusSummary: formatSkillBonusSummary(inst),
       };
     });
+
+    const threat = getThreatInfo(this.elapsed, this.stageDef.id, this.curseLevel);
+    const activeEventMeta = this.activeEvent ? this.getEventMeta(this.activeEvent) : null;
 
     this.onHudUpdate({
       phase: this.phase,
@@ -4442,16 +5760,32 @@ export class YokaiGameEngine {
       enemyCount: aliveEnemies,
       combo: this.combo,
       comboTimer: this.comboTimer,
+      maxComboRun: this.maxComboRun,
       difficultyTier: this.difficultyTier,
       waveNumber: this.waveNumber,
       biome: this.world.getBiomeAt(this.px, this.py),
       elapsed: this.elapsed,
+      curseLevel: this.curseLevel,
+      threatLabel: threat.label,
+      threatColor: threat.color,
+      activeEvent: this.activeEvent,
+      activeEventName: activeEventMeta?.name ?? null,
+      activeEventTimer: Math.max(0, this.activeEventTimer),
+      activeEventDuration: this.activeEventDuration,
+      eventsCleared: this.eventsCleared,
+      newBestTime: this.newBestTime,
+      newBestScore: this.newBestScore,
+      newBestStage: this.newBestStage,
+      newBestCombo: this.newBestCombo,
       activeSlot: this.activeSlot,
       equippedSlots: [...this.save.equippedSlots],
       activeSkills: hudSkills,
       autoAttack: this.autoAttack,
       dashReadyRatio: Math.max(0, Math.min(1, 1 - this.dashCd / Math.max(0.1, this.pStats.dashCooldown))),
       ultReady: this.pSpirit >= 100,
+      ultId: this.selectedUltimate,
+      ultName: getUltimateById(this.selectedUltimate).name,
+      ultColor: getUltimateById(this.selectedUltimate).primaryColor,
       rerollsLeft: this.rerollsLeft,
       boss: activeBoss && activeBoss.bossDef
         ? {
@@ -4475,7 +5809,11 @@ export class YokaiGameEngine {
       nextBossIndex: nextBossIdx,
       nextBossKillsLeft: Math.max(0, nextBossDef.killRequirement - this.kills),
       nearShrine,
+      nearShrineCooldownSec,
       nearAltarBossIndex: nearAltar?.bossIndex ?? null,
+      stageKills: this.stageKills,
+      stageKillGoal,
+      comboFeverActive: this.combo >= 25 || this.dodgeFeverTimer > 0,
       muted: this.save.muted,
       bannerText: this.bannerText,
       bannerSub: this.bannerSub,
@@ -4540,16 +5878,32 @@ export class YokaiGameEngine {
       renderImpactFrame(ctx, this.viewW, this.viewH, sx, sy, this.impactFrameAccent, progress);
     }
 
-    // Low-HP crimson peripheral danger pulse (zero per-frame radial gradient!)
-    if (this.phase === 'playing' && this.pHp / this.pStats.maxHp < 0.3) {
-      const pulse = 0.2 + Math.sin(this.renderNow * 0.008) * 0.08;
+    // Subtle atmospheric screen tint during dynamic endless events (single cheap rect, zero perf hit)
+    if (this.phase === 'playing' && this.activeEvent) {
+      if (this.activeEvent === 'blood_moon_frenzy') {
+        const pulse = 0.08 + Math.sin(this.renderNow * 0.005) * 0.03;
+        ctx.fillStyle = `rgba(190,18,60,${pulse.toFixed(3)})`;
+        ctx.fillRect(0, 0, this.viewW, this.viewH);
+      } else if (this.activeEvent === 'treasure_rush') {
+        ctx.fillStyle = 'rgba(253,224,71,0.05)';
+        ctx.fillRect(0, 0, this.viewW, this.viewH);
+      } else if (this.activeEvent === 'spirit_overload') {
+        ctx.fillStyle = 'rgba(56,189,248,0.06)';
+        ctx.fillRect(0, 0, this.viewW, this.viewH);
+      }
+    }
+
+    // Soft pre-baked radial low-HP crimson danger pulse (zero flat edge bars!)
+    if (this.phase === 'playing' && this.pHp / this.pStats.maxHp < 0.3 && this.dangerVignetteCanvas) {
+      const pulse = 0.28 + Math.sin(this.renderNow * 0.0085) * 0.14;
       ctx.globalAlpha = pulse;
-      ctx.fillStyle = '#be123c';
-      ctx.fillRect(0, 0, this.viewW, 28);
-      ctx.fillRect(0, this.viewH - 28, this.viewW, 28);
-      ctx.fillRect(0, 28, 28, this.viewH - 56);
-      ctx.fillRect(this.viewW - 28, 28, 28, this.viewH - 56);
+      ctx.drawImage(this.dangerVignetteCanvas, 0, 0);
       ctx.globalAlpha = 1;
+    }
+
+    // Diegetic off-screen landmark compass chevrons (Chests, Active Boss, Ready Shrine when hurt)
+    if (this.phase === 'playing') {
+      this.renderWaypointIndicators(ctx, left, top);
     }
 
     // Live minimap canvas draw throttled at ~10 Hz using real frame dt
@@ -4774,13 +6128,14 @@ export class YokaiGameEngine {
     const cy0 = Math.max(0, Math.floor(top / TERRAIN_CHUNK_PX));
     const cy1 = Math.min(this.chunkRows - 1, Math.floor((top + this.viewH) / TERRAIN_CHUNK_PX));
 
+    const maxBake = this.isMobileDevice || this.emaFrameMs > 24 ? 1 : 2;
     let bakedThisFrame = 0;
     for (let cy = cy0; cy <= cy1; cy++) {
       for (let cx = cx0; cx <= cx1; cx++) {
         const key = cy * this.chunkCols + cx;
         let chunk = this.terrainChunkCache.get(key);
         if (!chunk) {
-          if (bakedThisFrame < 3) {
+          if (bakedThisFrame < maxBake) {
             chunk = this.bakeTerrainChunk(cx, cy);
             this.terrainChunkCache.set(key, chunk);
             bakedThisFrame++;
@@ -4791,6 +6146,21 @@ export class YokaiGameEngine {
           }
         }
         ctx.drawImage(chunk, cx * TERRAIN_CHUNK_PX, cy * TERRAIN_CHUNK_PX);
+      }
+    }
+
+    // LRU memory bound so exploring the vast 6400×6400 world never bloats mobile RAM
+    const maxChunks = this.isMobileDevice ? 22 : 42;
+    if (this.terrainChunkCache.size > maxChunks) {
+      const centerCx = (cx0 + cx1) * 0.5;
+      const centerCy = (cy0 + cy1) * 0.5;
+      for (const k of this.terrainChunkCache.keys()) {
+        if (this.terrainChunkCache.size <= maxChunks - 4) break;
+        const kx = k % this.chunkCols;
+        const ky = Math.floor(k / this.chunkCols);
+        if (Math.abs(kx - centerCx) > 3 || Math.abs(ky - centerCy) > 3) {
+          this.terrainChunkCache.delete(k);
+        }
       }
     }
 
@@ -4949,29 +6319,46 @@ export class YokaiGameEngine {
   }
 
   private renderTelegraphs(ctx: CanvasRenderingContext2D) {
+    const now = this.renderNow * 0.0025;
     for (const t of this.telegraphs) {
       const progress = Math.max(0, Math.min(1, 1 - t.life / t.maxLife));
       ctx.save();
       if (t.kind === 'line') {
         ctx.translate(t.x, t.y);
         ctx.rotate(t.angle);
-        ctx.fillStyle = 'rgba(244, 63, 94, 0.22)';
+        ctx.fillStyle = 'rgba(244, 63, 94, 0.18)';
         ctx.fillRect(0, -t.radius * 0.5, t.length, t.radius);
+        ctx.fillStyle = t.color;
+        ctx.globalAlpha = 0.3 + progress * 0.3;
+        ctx.fillRect(0, -t.radius * 0.45, t.length * progress, t.radius * 0.9);
+        ctx.globalAlpha = 0.88;
         ctx.strokeStyle = t.color;
         ctx.lineWidth = 2;
-        ctx.strokeRect(0, -t.radius * 0.5, t.length * progress, t.radius);
+        ctx.strokeRect(0, -t.radius * 0.5, t.length, t.radius);
       } else {
+        ctx.translate(t.x, t.y);
         ctx.strokeStyle = t.color;
         ctx.lineWidth = t.kind === 'ring' ? 4 : 2.5;
         ctx.fillStyle = t.color;
-        ctx.globalAlpha = 0.14 + progress * 0.24;
+        ctx.globalAlpha = 0.14 + progress * 0.28;
         ctx.beginPath();
-        ctx.arc(t.x, t.y, t.radius * progress, 0, Math.PI * 2);
+        ctx.arc(0, 0, t.radius * progress, 0, Math.PI * 2);
         ctx.fill();
-        ctx.globalAlpha = 0.9;
+        ctx.globalAlpha = 0.92;
         ctx.beginPath();
-        ctx.arc(t.x, t.y, t.radius, 0, Math.PI * 2);
+        ctx.arc(0, 0, t.radius, 0, Math.PI * 2);
         ctx.stroke();
+        // Rotating inner Xianxia danger rune ring for boss telegraphs
+        if (t.fromBoss) {
+          ctx.rotate(now);
+          ctx.globalAlpha = 0.72;
+          ctx.lineWidth = 1.6;
+          ctx.setLineDash([8, 6]);
+          ctx.beginPath();
+          ctx.arc(0, 0, t.radius * 0.84, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
       }
       ctx.restore();
     }
@@ -4979,16 +6366,13 @@ export class YokaiGameEngine {
     for (const imp of this.pendingImpacts) {
       const progress = Math.max(0, Math.min(1, 1 - imp.life / imp.maxLife));
       ctx.save();
-      ctx.strokeStyle = imp.accentColor;
-      ctx.lineWidth = 2;
-      ctx.globalAlpha = 0.72;
-      ctx.beginPath();
-      ctx.ellipse(imp.x, imp.y, imp.radius, imp.radius * 0.56, 0, 0, Math.PI * 2);
-      ctx.stroke();
+      ctx.translate(imp.x, imp.y);
+      ctx.scale(1, 0.56);
+      drawOrnateMagicCircle(ctx, imp.radius, now * 1.4, imp.color, imp.accentColor, 0.75, 6);
       ctx.fillStyle = imp.color;
-      ctx.globalAlpha = 0.14 + progress * 0.22;
+      ctx.globalAlpha = 0.16 + progress * 0.28;
       ctx.beginPath();
-      ctx.ellipse(imp.x, imp.y, imp.radius * progress, imp.radius * 0.56 * progress, 0, 0, Math.PI * 2);
+      ctx.arc(0, 0, imp.radius * progress, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -4996,30 +6380,59 @@ export class YokaiGameEngine {
 
   private renderPickups(ctx: CanvasRenderingContext2D, left: number, top: number) {
     const now = this.renderNow;
-    const bob = Math.sin(now * 0.008) * 3;
     const right = left + this.viewW + 40;
     const bottom = top + this.viewH + 40;
     for (const p of this.pickups) {
       if (p.x < left - 40 || p.x > right || p.y < top - 40 || p.y > bottom) continue;
+      const bob = Math.sin(now * 0.0065 + p.x * 0.07) * 3.2;
+      const py = p.y + bob;
       ctx.save();
       if (p.kind === 'xp') {
+        // Luminous jade-cyan spirit crystal diamond
+        ctx.drawImage(this.glowSpriteCyan, p.x - 16, py - 16, 32, 32);
+        ctx.translate(p.x, py);
+        ctx.fillStyle = '#0c4a6e';
+        ctx.beginPath();
+        ctx.moveTo(0, -7);
+        ctx.lineTo(5.5, 0);
+        ctx.lineTo(0, 7);
+        ctx.lineTo(-5.5, 0);
+        ctx.closePath();
+        ctx.fill();
         ctx.fillStyle = '#38bdf8';
-        ctx.fillRect(p.x - 4, p.y - 4 + bob, 8, 8);
+        ctx.beginPath();
+        ctx.moveTo(0, -5.5);
+        ctx.lineTo(4.2, 0);
+        ctx.lineTo(0, 5.5);
+        ctx.lineTo(-4.2, 0);
+        ctx.closePath();
+        ctx.fill();
         ctx.fillStyle = '#e0f2fe';
-        ctx.fillRect(p.x - 2, p.y - 2 + bob, 4, 4);
+        ctx.fillRect(-1.5, -3, 2, 3);
       } else if (p.kind === 'coin') {
+        // Spinning gilded Magatama coin orb
+        const spinW = Math.max(0.32, Math.abs(Math.cos(now * 0.0055 + p.x)));
+        ctx.drawImage(this.glowSprite, p.x - 16, py - 16, 32, 32);
+        ctx.translate(p.x, py);
+        ctx.scale(spinW, 1);
+        ctx.fillStyle = '#92400e';
+        ctx.beginPath();
+        ctx.arc(0, 0, 7, 0, Math.PI * 2);
+        ctx.fill();
         ctx.fillStyle = '#f59e0b';
         ctx.beginPath();
-        ctx.arc(p.x, p.y + bob, 6, 0, Math.PI * 2);
+        ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = '#fef08a';
         ctx.beginPath();
-        ctx.arc(p.x - 1, p.y - 1 + bob, 3, 0, Math.PI * 2);
+        ctx.arc(-1, -1.2, 2.8, 0, Math.PI * 2);
         ctx.fill();
       } else if (p.kind === 'magnet') {
-        const pulse = 1 + Math.sin(now * 0.012) * 0.18;
-        ctx.translate(p.x, p.y + bob);
+        const pulse = 1 + Math.sin(now * 0.012) * 0.16;
+        ctx.drawImage(this.glowSpriteCyan, p.x - 28, py - 28, 56, 56);
+        ctx.translate(p.x, py);
         ctx.scale(pulse, pulse);
+        drawStarFlare(ctx, 0, 0, 14, '#38bdf8', now * 0.004);
         ctx.fillStyle = '#0ea5e9';
         ctx.beginPath();
         ctx.moveTo(0, -10);
@@ -5031,35 +6444,68 @@ export class YokaiGameEngine {
         ctx.strokeStyle = '#e0f2fe';
         ctx.lineWidth = 2;
         ctx.stroke();
+        drawStarFlare(ctx, 0, 0, 6, '#ffffff', 0);
       } else if (p.kind === 'bomb') {
-        ctx.fillStyle = '#991b1b';
+        ctx.drawImage(this.glowSpriteRose, p.x - 28, py - 28, 56, 56);
+        ctx.translate(p.x, py);
+        ctx.fillStyle = '#7f1d1d';
         ctx.beginPath();
-        ctx.arc(p.x, p.y + bob, 9, 0, Math.PI * 2);
+        ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = '#fde047';
         ctx.lineWidth = 2;
         ctx.stroke();
+        drawStarFlare(ctx, 0, -10, 6 + Math.sin(now * 0.02) * 2, '#fef08a', now * 0.015);
         ctx.fillStyle = '#fde047';
-        ctx.fillRect(p.x - 2, p.y - 12 + bob, 4, 5);
+        ctx.fillRect(-2, -12, 4, 5);
       } else if (p.kind === 'chest') {
-        // Ornate golden spirit treasure chest with beacon aura!
-        ctx.strokeStyle = 'rgba(253, 224, 71, 0.72)';
-        ctx.lineWidth = 2.5;
+        // Ornate golden spirit treasure chest with soaring light beacon pillar!
+        const pulse = 1 + Math.sin(now * 0.009) * 0.08;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.24 + Math.sin(now * 0.007) * 0.08;
+        ctx.fillStyle = '#fde047';
+        ctx.fillRect(p.x - 10, py - 110, 20, 118);
+        ctx.globalAlpha = 0.36;
+        ctx.fillStyle = '#fef9c3';
+        ctx.fillRect(p.x - 4, py - 95, 8, 102);
+        ctx.restore();
+        ctx.drawImage(this.glowSprite, p.x - 42, py - 42, 84, 84);
+        ctx.translate(p.x, py);
+        ctx.scale(pulse, pulse);
+        ctx.strokeStyle = 'rgba(253, 224, 71, 0.85)';
+        ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.arc(p.x, p.y + bob, 16 + Math.sin(now * 0.01) * 3, 0, Math.PI * 2);
+        ctx.arc(0, 0, 17, 0, Math.PI * 2);
         ctx.stroke();
+        ctx.fillStyle = '#5c2d0e';
+        ctx.fillRect(-12, -8, 24, 16);
         ctx.fillStyle = '#78350f';
-        ctx.fillRect(p.x - 11, p.y - 7 + bob, 22, 15);
+        ctx.fillRect(-11, -6, 22, 13);
         ctx.fillStyle = '#fbbf24';
-        ctx.fillRect(p.x - 11, p.y - 7 + bob, 22, 4);
-        ctx.fillRect(p.x - 3, p.y - 3 + bob, 6, 6);
+        ctx.fillRect(-12, -8, 24, 4);
+        ctx.fillRect(-12, 5, 24, 3);
+        ctx.fillRect(-3.5, -3, 7, 7);
+        ctx.fillStyle = '#fef9c3';
+        ctx.fillRect(-1.5, -1, 3, 3);
         ctx.strokeStyle = '#fef08a';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(p.x - 11, p.y - 7 + bob, 22, 15);
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(-12, -8, 24, 16);
       } else {
-        ctx.fillStyle = '#34d399';
-        ctx.fillRect(p.x - 6, p.y - 3 + bob, 12, 6);
-        ctx.fillRect(p.x - 3, p.y - 6 + bob, 6, 12);
+        // Radiant emerald spirit lotus heal bloom!
+        ctx.drawImage(this.glowSpriteCyan, p.x - 22, py - 22, 44, 44);
+        ctx.translate(p.x, py);
+        ctx.rotate(Math.sin(now * 0.004 + p.x) * 0.14);
+        for (let k = 0; k < 4; k++) {
+          ctx.save();
+          ctx.rotate((k * Math.PI) / 2);
+          ctx.fillStyle = k % 2 === 0 ? '#34d399' : '#6ee7b7';
+          ctx.beginPath();
+          ctx.ellipse(0, -5, 3.2, 6, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        drawStarFlare(ctx, 0, 0, 6.5, '#fef9c3', now * 0.005);
       }
       ctx.restore();
     }
@@ -5073,8 +6519,10 @@ export class YokaiGameEngine {
     for (const a of this.afterimages) {
       const ratio = a.life / a.maxLife;
       ctx.save();
-      ctx.globalAlpha = ratio * 0.42;
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = ratio * 0.52;
       ctx.translate(a.x, a.y);
+      ctx.drawImage(this.glowSpriteCyan, -36, -54, 72, 72);
       if (useSheet) {
         const drawW = 63;
         const drawH = 72;
@@ -5091,7 +6539,22 @@ export class YokaiGameEngine {
 
   private renderDepthSortedWorld(ctx: CanvasRenderingContext2D, left: number, top: number) {
     const list = this.drawList;
-    list.length = 0;
+    const pool = this.drawListPool;
+    let count = 0;
+    const pushItem = (y: number, prop: WorldProp | null, enemy: EnemyEntity | null, isPlayer: boolean) => {
+      let slot = pool[count];
+      if (!slot) {
+        slot = { y, prop, enemy, isPlayer };
+        pool[count] = slot;
+      } else {
+        slot.y = y;
+        slot.prop = prop;
+        slot.enemy = enemy;
+        slot.isPlayer = isPlayer;
+      }
+      list[count] = slot;
+      count++;
+    };
     const right = left + this.viewW + 120;
     const bottom = top + this.viewH + 120;
 
@@ -5100,12 +6563,12 @@ export class YokaiGameEngine {
       if (p.kind === 'pond' || p.kind === 'boss_altar' || p.kind === 'lava_crack' || p.kind === 'lily_pad') return;
       if (p.kind === 'urn' && p.broken) return;
       if (p.x < left - 140 || p.x > right + 40 || p.y < top - 140 || p.y > bottom + 40) return;
-      list.push({
-        y: p.y + (p.kind === 'torii' || p.kind === 'arch_ruin' ? 18 : p.kind === 'mountain_peak' ? 12 : 0),
-        prop: p,
-        enemy: null,
-        isPlayer: false,
-      });
+      pushItem(
+        p.y + (p.kind === 'torii' || p.kind === 'arch_ruin' ? 18 : p.kind === 'mountain_peak' ? 12 : 0),
+        p,
+        null,
+        false
+      );
     });
 
     // Enemies (80 Ghosts & 20 Colossal Bosses!)
@@ -5114,14 +6577,15 @@ export class YokaiGameEngine {
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
       if (e.x < left - 240 || e.x > eRight || e.y < top - 240 || e.y > eBottom) continue;
-      list.push({ y: e.y, prop: null, enemy: e, isPlayer: false });
+      pushItem(e.y, null, e, false);
     }
 
     // Player Hunter (Akari)
     if (this.phase !== 'title') {
-      list.push({ y: this.py, prop: null, enemy: null, isPlayer: true });
+      pushItem(this.py, null, null, true);
     }
 
+    list.length = count;
     list.sort((a, b) => a.y - b.y);
     for (let i = 0; i < list.length; i++) {
       const item = list[i];
@@ -5131,35 +6595,29 @@ export class YokaiGameEngine {
         this.drawEnemy(ctx, item.enemy);
       } else if (item.prop) {
         const p = item.prop;
-        const spriteKey =
-          p.kind === 'tree'
-            ? `tree_${p.biome}`
-            : p.kind === 'pine_tree'
-            ? `pine_${p.biome}`
-            : p.kind === 'mountain_peak'
-            ? `mountain_peak_${p.biome}`
-            : p.kind;
-        const sprite = this.atlas.props.get(spriteKey) ?? this.atlas.props.get(p.kind) ?? this.atlas.props.get('rock');
-        if (!sprite) continue;
-        const scale =
-          p.kind === 'mountain_peak'
-            ? 2.9
-            : p.kind === 'torii'
-            ? 2.4
-            : p.kind === 'cliff_rock' || p.kind === 'arch_ruin'
-            ? 2.15
-            : p.kind === 'totem'
-            ? 1.85
-            : p.kind === 'bridge_post'
-            ? 1.7
-            : p.kind === 'urn'
-            ? 1.5
-            : 2.0;
-        const w = Math.round(sprite.width * scale);
-        const h = Math.round(sprite.height * scale);
-        const sw = Math.round(w * 0.68);
-        ctx.drawImage(this.shadowSprite, Math.round(p.x - sw / 2), Math.round(p.y - 6), sw, 20);
-        ctx.drawImage(sprite, Math.round(p.x - w / 2), Math.round(p.y - h + 8), w, h);
+        const cached = this.propRenderCache.get(p.id);
+        if (!cached) continue;
+        const drawX = Math.round(p.x);
+        const drawY = Math.round(p.y);
+        ctx.drawImage(this.shadowSprite, drawX - Math.round(cached.sw * 0.5), drawY - 6, cached.sw, 20);
+        // Diegetic glowing blessing ring under ready healing shrines!
+        if (p.kind === 'shrine') {
+          const cd = this.shrineCooldowns.get(p.id) ?? 0;
+          if (cd <= 0) {
+            const pulse = 0.35 + Math.sin(this.renderNow * 0.005 + p.id) * 0.16;
+            ctx.strokeStyle = `rgba(110, 231, 183, ${pulse})`;
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.ellipse(p.x, p.y - 2, 34, 18, 0, 0, Math.PI * 2);
+            ctx.stroke();
+          } else {
+            ctx.globalAlpha = 0.65;
+            ctx.drawImage(cached.sprite, drawX - cached.halfW, drawY - cached.hOff, cached.w, cached.h);
+            ctx.globalAlpha = 1;
+            continue;
+          }
+        }
+        ctx.drawImage(cached.sprite, drawX - cached.halfW, drawY - cached.hOff, cached.w, cached.h);
       }
     }
   }
@@ -5440,24 +6898,20 @@ export class YokaiGameEngine {
       const isLead = i === 0;
       const facingLeft = Math.cos(b.angle) < 0;
 
-      // Tapered luminous Donghua motion ribbon trail from zero-GC ring buffer!
+      // Buttery-smooth tapered luminous Donghua silk ribbon trail from zero-GC ring buffer!
       if (b.trailCount >= 2) {
-        ctx.save();
-        ctx.lineCap = 'round';
-        const oldest = (b.trailHead - b.trailCount + MAX_BLADE_TRAIL) % MAX_BLADE_TRAIL;
-        for (let t = 1; t < b.trailCount; t++) {
-          const idx0 = (oldest + t - 1) % MAX_BLADE_TRAIL;
-          const idx1 = (oldest + t) % MAX_BLADE_TRAIL;
-          const frac = t / b.trailCount;
-          ctx.globalAlpha = frac * (attacking ? 0.62 : 0.24) * (isLead ? 1 : 0.72);
-          ctx.strokeStyle = frac > 0.72 && attacking ? '#ffffff' : weapon.trailColor;
-          ctx.lineWidth = (attacking ? 5 + rank * 1.4 : 2 + rank * 0.6) * frac;
-          ctx.beginPath();
-          ctx.moveTo(b.trailX[idx0], b.trailY[idx0]);
-          ctx.lineTo(b.trailX[idx1], b.trailY[idx1]);
-          ctx.stroke();
-        }
-        ctx.restore();
+        drawTaperedRibbon(
+          ctx,
+          b.trailX,
+          b.trailY,
+          b.trailHead,
+          b.trailCount,
+          MAX_BLADE_TRAIL,
+          (attacking ? 5.6 + rank * 1.45 : 2.6 + rank * 0.62) * (isLead ? 1.15 : 0.78),
+          weapon.trailColor,
+          attacking ? '#ffffff' : weapon.color,
+          (attacking ? 0.78 : 0.34) * (isLead ? 1 : 0.78)
+        );
       }
 
       // Faint psychic telekinesis tether filament linking her aura to lead & rare+ orbiting blades
@@ -5699,18 +7153,24 @@ export class YokaiGameEngine {
 
       const drawW = 63;
       const drawH = 72;
+      const lean = dead ? 0 : Math.max(-0.11, Math.min(0.11, this.pvx * 0.00038));
+      const breath = moving || dead ? 0 : Math.sin(now * 0.0052) * 0.025;
       ctx.save();
       ctx.translate(0, hoverBob);
-      ctx.scale((flipX ? -1 : 1) * this.pSquashX, this.pSquashY);
+      ctx.rotate(lean);
+      ctx.scale((flipX ? -1 : 1) * this.pSquashX * (1 - breath * 0.6), this.pSquashY * (1 + breath));
       ctx.drawImage(sheet, col * 112, row * 128, 112, 128, -drawW / 2, -drawH + 10, drawW, drawH);
       ctx.restore();
     } else {
       const frames = this.atlas.characterFrames[this.selectedCharacter] ?? this.atlas.playerFrames;
       const frameIdx = moving ? (Math.floor(this.pAnimDist / 26) % 2 === 0 ? 1 : 2) : 0;
       const sprite = frames[frameIdx] ?? frames[0];
+      const lean = dead ? 0 : Math.max(-0.11, Math.min(0.11, this.pvx * 0.00038));
+      const breath = moving || dead ? 0 : Math.sin(now * 0.0052) * 0.025;
       ctx.save();
       ctx.translate(0, hoverBob);
-      ctx.scale(this.pFacing * this.pSquashX * 2.15, this.pSquashY * 2.15);
+      ctx.rotate(lean);
+      ctx.scale(this.pFacing * this.pSquashX * (1 - breath * 0.6) * 2.15, this.pSquashY * (1 + breath) * 2.15);
       ctx.drawImage(sprite, -12, -24);
       ctx.restore();
     }
@@ -5816,23 +7276,48 @@ export class YokaiGameEngine {
     ctx.drawImage(this.shadowSprite, Math.round(-shW / 2), Math.round((e.isBoss ? 16 : 6) - shH / 2), shW, shH);
 
     if (e.isBoss && e.bossDef) {
-      // Dramatic rotating boss floor sigil + 3 orbiting spirit orbs!
-      const pulse = 1 + Math.sin(now * 0.0065) * 0.06;
+      // Dramatic rotating boss floor sigil + blazing berserk aura + 3 orbiting comet spirit orbs!
+      const pulse = 1 + Math.sin(now * 0.0065) * 0.065;
       const bossCol = e.phase === 3 ? '#f43f5e' : e.phase === 2 ? '#fb923c' : e.bossDef.accentColor;
+      const auraGlow = e.phase === 3 ? this.glowSpriteRose : e.phase === 2 ? this.glowSpriteOrange : this.glowSpriteViolet;
+      if (e.phase >= 2) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = (e.phase === 3 ? 0.55 : 0.35) * koRatio;
+        const gSz = Math.round(e.radius * (3.2 + Math.sin(now * 0.01) * 0.25));
+        ctx.drawImage(auraGlow, Math.round(-gSz / 2), Math.round(-28 - gSz / 2), gSz, gSz);
+        ctx.restore();
+      }
       ctx.save();
       ctx.translate(0, 8);
       ctx.scale(1, 0.45);
-      drawOrnateMagicCircle(ctx, e.radius * 1.24 * pulse, now * 0.001, bossCol, '#fde047', 0.62 * koRatio, 6);
+      drawOrnateMagicCircle(ctx, e.radius * 1.28 * pulse, now * 0.0011, bossCol, '#fde047', 0.7 * koRatio, 6);
       ctx.restore();
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
       for (let orb = 0; orb < 3; orb++) {
-        const oa = now * 0.0022 + (orb * Math.PI * 2) / 3;
-        const ox = Math.cos(oa) * (e.radius * 1.1);
-        const oy = Math.sin(oa) * (e.radius * 0.46) - 24;
-        ctx.fillStyle = bossCol;
-        ctx.fillRect(Math.round(ox - 4), Math.round(oy - 4), 8, 8);
-        ctx.fillStyle = '#fef9c3';
-        ctx.fillRect(Math.round(ox - 2), Math.round(oy - 2), 4, 4);
+        const oa = now * (0.0024 + (e.phase - 1) * 0.0008) + (orb * Math.PI * 2) / 3;
+        const rx = e.radius * 1.12;
+        const ry = e.radius * 0.46;
+        const ox = Math.cos(oa) * rx;
+        const oy = Math.sin(oa) * ry - 24;
+        const tx = Math.cos(oa - 0.52) * rx;
+        const ty = Math.sin(oa - 0.52) * ry - 24;
+        // Luminous comet tail
+        ctx.globalAlpha = 0.5 * koRatio;
+        ctx.strokeStyle = bossCol;
+        ctx.lineWidth = 4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(ox, oy);
+        ctx.stroke();
+        // Glowing orb core + star glint
+        ctx.globalAlpha = 0.92 * koRatio;
+        ctx.drawImage(auraGlow, Math.round(ox - 18), Math.round(oy - 18), 36, 36);
+        drawStarFlare(ctx, ox, oy, 7.5 + e.phase * 1.2, '#fef9c3', oa * 2);
       }
+      ctx.restore();
 
       // Upgraded 72x72 boss sprite with crisp silhouette hit-flash!
       const sprite = this.atlas.getBossSprite(e.bossDef);
@@ -5854,36 +7339,43 @@ export class YokaiGameEngine {
       ctx.restore();
     } else if (e.ghostDef) {
       const asc = e.ascension ?? 0;
-      if (e.isElite || asc > 0) {
+      if (e.isElite || e.isGolden || asc > 0) {
         const pulse = 1 + Math.sin(now * 0.01 + e.animSeed) * 0.1;
-        const auraColor = e.isElite
+        const auraColor = e.isGolden
           ? '#fde047'
+          : e.isElite
+          ? '#fb7185'
           : asc === 1
           ? '#c084fc'
           : asc === 2
           ? '#f43f5e'
           : '#fde047';
-        if (e.isElite) {
+        if (e.isElite || e.isGolden) {
           ctx.drawImage(this.glowSprite, Math.round(-e.radius * 2.1), Math.round(-e.radius * 2.1 + 4), Math.round(e.radius * 4.2), Math.round(e.radius * 4.2));
         }
         ctx.save();
         ctx.strokeStyle = auraColor;
-        ctx.lineWidth = e.isElite ? 2.4 : 1.6;
-        ctx.globalAlpha = (e.isElite ? 0.85 : 0.6) * koRatio;
+        ctx.lineWidth = e.isGolden || e.isElite ? 2.4 : 1.6;
+        ctx.globalAlpha = (e.isGolden || e.isElite ? 0.9 : 0.6) * koRatio;
         ctx.beginPath();
-        ctx.arc(0, 4, e.radius * (e.isElite ? 1.18 : 1.05) * pulse, 0, Math.PI * 2);
+        ctx.arc(0, 4, e.radius * (e.isGolden || e.isElite ? 1.18 : 1.05) * pulse, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
       // Upgraded 36x36 ghost sprite with crisp silhouette hit-flash & freeze tint!
       const sprite = this.atlas.getGhostSprite(e.ghostDef);
       const ascScale = 1 + Math.min(0.24, asc * 0.07);
-      const drawScale = e.ghostDef.size * (e.isElite ? 2.0 : 1.45) * ascScale;
+      const drawScale = e.ghostDef.size * (e.isElite ? 2.0 : e.isGolden ? 1.68 : 1.45) * ascScale;
       ctx.save();
       ctx.translate(0, Math.round(floatBob - 8));
       ctx.rotate(tilt);
       ctx.scale(e.facing * drawScale * squashX, drawScale * squashY);
       ctx.drawImage(sprite, -18, -18);
+      if (e.isGolden) {
+        const flash = this.atlas.getGhostFlashSprite(e.ghostDef);
+        ctx.globalAlpha = 0.28 + Math.sin(now * 0.02 + e.animSeed) * 0.14;
+        ctx.drawImage(flash, -18, -18);
+      }
       if (e.hitFlash > 0) {
         const flash = this.atlas.getGhostFlashSprite(e.ghostDef);
         ctx.globalAlpha = 0.78;
@@ -5899,14 +7391,14 @@ export class YokaiGameEngine {
       }
       ctx.restore();
 
-      // Compact enemy HP bar when damaged or Elite
-      if ((e.hp < e.maxHp || e.isElite) && e.state !== 'ko') {
-        const bw = e.isElite ? 44 : 32;
+      // Compact enemy HP bar when damaged, Elite, or Golden Treasure Yokai
+      if ((e.hp < e.maxHp || e.isElite || e.isGolden) && e.state !== 'ko') {
+        const bw = e.isElite ? 44 : e.isGolden ? 38 : 32;
         ctx.fillStyle = 'rgba(9, 11, 18, 0.85)';
         ctx.fillRect(-bw / 2 - 1, -e.radius - 18, bw + 2, 5);
         ctx.fillStyle = '#fb7185';
         ctx.fillRect(-bw / 2, -e.radius - 17, Math.max(0, (e.ghostHp / e.maxHp) * bw), 3);
-        ctx.fillStyle = e.isElite ? '#fde047' : '#f43f5e';
+        ctx.fillStyle = e.isGolden || e.isElite ? '#fde047' : '#f43f5e';
         ctx.fillRect(-bw / 2, -e.radius - 17, Math.max(0, (e.hp / e.maxHp) * bw), 3);
       }
     }
@@ -5923,11 +7415,26 @@ export class YokaiGameEngine {
         drawGreatCleaveWave(ctx, p.x, p.y, p.angle, p.radius, t, p.color, p.trailColor, p.secondaryColor ?? '#ffffff');
         continue;
       }
+      if (p.shape === 'dragon') {
+        const t = Math.max(0, Math.min(1, p.life / p.maxLife));
+        drawWaterDragonWave(ctx, p.x, p.y, p.angle, p.radius, t, this.psychicTime, p.color, p.trailColor, p.secondaryColor ?? '#e0f2fe');
+        continue;
+      }
       ctx.save();
       ctx.translate(p.x, p.y);
       ctx.rotate(p.angle);
       if (p.shape === 'foxfire') {
         drawFoxfireOrb(ctx, p.radius, this.psychicTime, p.color, p.trailColor, p.secondaryColor ?? '#fef08a');
+        ctx.restore();
+        continue;
+      }
+      if (p.shape === 'rasen') {
+        drawRasenShurikenOrb(ctx, p.radius, this.psychicTime, p.color, p.trailColor, p.secondaryColor ?? '#ffffff');
+        ctx.restore();
+        continue;
+      }
+      if (p.shape === 'hollow_purple') {
+        drawHollowPurpleCore(ctx, p.radius, this.psychicTime);
         ctx.restore();
         continue;
       }
@@ -6063,15 +7570,20 @@ export class YokaiGameEngine {
 
   // Sweeping Donghua/anime crescent sword slash ribbons, Sumi-e calligraphy cuts, Twin Cross, Spiral Lance, Sakuga FX!
   private renderSlashes(ctx: CanvasRenderingContext2D, left: number, top: number) {
-    const right = left + this.viewW + 280;
-    const bottom = top + this.viewH + 280;
+    const viewRight = left + this.viewW;
+    const viewBottom = top + this.viewH;
     for (let idx = 0; idx < this.slashes.length; idx++) {
       const s = this.slashes[idx];
-      if (s.x < left - 280 || s.x > right || s.y < top - 280 || s.y > bottom) continue;
+      const pad = s.radius + 52;
+      if (s.x + pad < left || s.x - pad > viewRight || s.y + pad < top || s.y - pad > viewBottom) continue;
       const t = Math.max(0, s.life / s.maxLife);
       const inten = s.intensity ?? 1;
 
       // Self-transforming world-space VFX
+      if (s.kind === 'tsukuyomi_eclipse') {
+        drawTsukuyomiEclipse(ctx, s.x, s.y, s.radius, t);
+        continue;
+      }
       if (s.kind === 'sakuga' && s.fxStyle) {
         drawSakugaEffect(
           ctx,
@@ -6174,6 +7686,26 @@ export class YokaiGameEngine {
       }
       if (s.kind === 'portal_gate') {
         drawPortalGate(ctx, s.x, s.y, s.angle, 1.0, t, s.color, s.accentColor ?? '#fde047');
+        continue;
+      }
+      if (s.kind === 'black_flash') {
+        drawBlackFlashStrike(ctx, s.x, s.y, s.angle, s.radius, t, s.color, s.accentColor ?? '#fda4af');
+        continue;
+      }
+      if (s.kind === 'judgment_cut') {
+        drawJudgmentCutGrid(ctx, s.x, s.y, s.radius, t, s.color, s.trailColor, s.accentColor ?? '#ffffff');
+        continue;
+      }
+      if (s.kind === 'malevolent_shrine') {
+        drawMalevolentShrineDomain(ctx, s.x, s.y, s.radius, t);
+        continue;
+      }
+      if (s.kind === 'excalibur_beam') {
+        drawExcaliburBeam(ctx, s.x, s.y, s.angle, s.radius, s.width ?? 64, t);
+        continue;
+      }
+      if (s.kind === 'bankai_storm') {
+        drawBankaiBlossomStorm(ctx, s.x, s.y, s.radius, t);
         continue;
       }
 
@@ -6280,54 +7812,74 @@ export class YokaiGameEngine {
     for (const l of this.lightnings) {
       const t = l.life / l.maxLife;
       ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
       ctx.globalAlpha = t;
       ctx.strokeStyle = l.color;
-      ctx.lineWidth = 5 * t;
+      ctx.lineWidth = 6 * t;
       ctx.beginPath();
       for (let i = 0; i < l.points.length; i++) {
         const pt = l.points[i];
         if (i === 0) ctx.moveTo(pt.x, pt.y);
         else {
           const prev = l.points[i - 1];
-          ctx.lineTo((prev.x + pt.x) / 2 + (Math.random() - 0.5) * 20, (prev.y + pt.y) / 2 + (Math.random() - 0.5) * 20);
+          const jx = Math.sin(l.seed + i * 17.3 + Math.floor(t * 6) * 9.1) * 16;
+          const jy = Math.cos(l.seed + i * 13.7 + Math.floor(t * 6) * 7.4) * 16;
+          ctx.lineTo((prev.x + pt.x) * 0.5 + jx, (prev.y + pt.y) * 0.5 + jy);
           ctx.lineTo(pt.x, pt.y);
         }
       }
       ctx.stroke();
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2 * t;
+      ctx.lineWidth = 2.2 * t;
       ctx.stroke();
       ctx.restore();
     }
   }
 
   private renderParticles(ctx: CanvasRenderingContext2D, left: number, top: number) {
-    const right = left + this.viewW + 40;
-    const bottom = top + this.viewH + 40;
-    // Batch all rain streaks into ONE single stroke call for huge FPS gain!
-    let hasRain = false;
-    ctx.strokeStyle = 'rgba(186, 230, 253, 0.52)';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
+    const minX = left - 36;
+    const minY = top - 36;
+    const right = left + this.viewW + 36;
+    const bottom = top + this.viewH + 36;
+
+    // Single-pass zero-GC partition (eliminates 3× full scans over MAX_PARTICLES!)
+    const rainIdx = this.pRainIdx;
+    const stdIdx = this.pStdIdx;
+    const glowIdx = this.pGlowIdx;
+    rainIdx.length = 0;
+    stdIdx.length = 0;
+    glowIdx.length = 0;
     for (let i = 0; i < MAX_PARTICLES; i++) {
       const p = this.particles[i];
-      if (!p.active || p.kind !== 'rain') continue;
-      if (p.x < left - 40 || p.x > right || p.y < top - 40 || p.y > bottom) continue;
-      hasRain = true;
-      ctx.moveTo(p.x, p.y);
-      ctx.lineTo(p.x + p.vx * 0.032, p.y + p.vy * 0.032);
+      if (!p.active) continue;
+      if (p.x < minX || p.x > right || p.y < minY || p.y > bottom) continue;
+      if (p.kind === 'rain') rainIdx.push(i);
+      else if (p.kind === 'spark' || p.kind === 'ember') glowIdx.push(i);
+      else stdIdx.push(i);
     }
-    if (hasRain) {
+
+    if (rainIdx.length === 0 && stdIdx.length === 0 && glowIdx.length === 0) return;
+
+    // Batch all rain streaks into ONE single stroke call
+    if (rainIdx.length > 0) {
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.54)';
+      ctx.lineWidth = 1.4;
       ctx.globalAlpha = 0.72;
+      ctx.beginPath();
+      for (let k = 0; k < rainIdx.length; k++) {
+        const p = this.particles[rainIdx[k]];
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(p.x + p.vx * 0.032, p.y + p.vy * 0.032);
+      }
       ctx.stroke();
     }
 
-    for (let i = 0; i < MAX_PARTICLES; i++) {
-      const p = this.particles[i];
-      if (!p.active || p.kind === 'rain') continue;
-      if (p.x < left - 40 || p.x > right || p.y < top - 40 || p.y > bottom) continue;
-      const alpha = Math.max(0, Math.min(1, p.life / p.maxLife));
-      ctx.globalAlpha = alpha;
+    // Standard petals, snow & smoke
+    for (let k = 0; k < stdIdx.length; k++) {
+      const p = this.particles[stdIdx[k]];
+      ctx.globalAlpha = Math.max(0, Math.min(1, p.life / p.maxLife));
       ctx.fillStyle = p.color;
       if (p.kind === 'petal') {
         const s = p.size;
@@ -6340,22 +7892,52 @@ export class YokaiGameEngine {
         ctx.closePath();
         ctx.fill();
       } else {
-        ctx.fillRect(p.x - p.size * 0.5, p.y - p.size * 0.5, p.size, p.size);
+        const hs = p.size * 0.5;
+        ctx.fillRect(p.x - hs, p.y - hs, p.size, p.size);
       }
+    }
+
+    // Luminous additive pass for sparks & embers (Donghua Ufotable glow pop!)
+    if (glowIdx.length > 0) {
+      ctx.globalCompositeOperation = 'lighter';
+      for (let k = 0; k < glowIdx.length; k++) {
+        const p = this.particles[glowIdx[k]];
+        ctx.globalAlpha = Math.max(0, Math.min(1, p.life / p.maxLife));
+        ctx.fillStyle = p.color;
+        const s = p.size * (p.kind === 'ember' ? 1.15 : 1);
+        const hs = s * 0.5;
+        ctx.fillRect(p.x - hs, p.y - hs, s, s);
+      }
+      ctx.globalCompositeOperation = 'source-over';
     }
     ctx.globalAlpha = 1;
   }
 
   private renderLanternGlows(ctx: CanvasRenderingContext2D, left: number, top: number) {
     const now = this.renderNow * 0.005;
-    const right = left + this.viewW + 90;
-    const bottom = top + this.viewH + 90;
-    this.forEachPropInRect(left - 90, top - 90, right, bottom, (p) => {
+    const minX = left - 96;
+    const minY = top - 96;
+    const right = left + this.viewW + 96;
+    const bottom = top + this.viewH + 96;
+    ctx.globalCompositeOperation = 'lighter';
+    this.forEachPropInRect(minX, minY, right, bottom, (p) => {
       if (p.kind !== 'lantern') return;
-      if (p.x < left - 90 || p.x > right || p.y < top - 90 || p.y > bottom) return;
-      const size = Math.round(96 + Math.sin(now + p.x * 0.05) * 6);
-      ctx.drawImage(this.glowSprite, Math.round(p.x - size / 2), Math.round(p.y - 14 - size / 2), size, size);
+      if (p.x < minX || p.x > right || p.y < minY || p.y > bottom) return;
+      const size = Math.round(108 + Math.sin(now + p.x * 0.05) * 8);
+      const half = size >> 1;
+      const spr =
+        p.biome === 'marsh' || p.biome === 'snow'
+          ? this.glowSpriteCyan
+          : p.biome === 'volcanic'
+          ? this.glowSpriteOrange
+          : p.biome === 'eclipse'
+          ? this.glowSpriteViolet
+          : this.glowSprite;
+      ctx.globalAlpha = 0.72 + Math.sin(now * 1.4 + p.y * 0.04) * 0.14;
+      ctx.drawImage(spr, Math.round(p.x) - half, Math.round(p.y) - 14 - half, size, size);
     });
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
   }
 
   private renderFloatingTexts(ctx: CanvasRenderingContext2D) {
@@ -6399,6 +7981,27 @@ export class YokaiGameEngine {
     ctx.fillStyle = this.stageDef.skyTint;
     ctx.fillRect(0, 0, this.viewW, this.viewH);
 
+    // Subtle drifting Donghua moonlight god-ray diagonal veil
+    const sway = Math.sin(this.renderNow * 0.00045) * 48;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = 'rgba(254, 240, 210, 0.025)';
+    ctx.beginPath();
+    ctx.moveTo(this.viewW * 0.14 + sway, 0);
+    ctx.lineTo(this.viewW * 0.34 + sway, 0);
+    ctx.lineTo(this.viewW * 0.08 + sway, this.viewH);
+    ctx.lineTo(-this.viewW * 0.12 + sway, this.viewH);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(this.viewW * 0.62 - sway * 0.6, 0);
+    ctx.lineTo(this.viewW * 0.78 - sway * 0.6, 0);
+    ctx.lineTo(this.viewW * 0.52 - sway * 0.6, this.viewH);
+    ctx.lineTo(this.viewW * 0.36 - sway * 0.6, this.viewH);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
     if (this.lightningFlash > 0) {
       ctx.fillStyle = '#e0f2fe';
       ctx.globalAlpha = this.lightningFlash * 0.24;
@@ -6406,15 +8009,10 @@ export class YokaiGameEngine {
       ctx.globalAlpha = 1;
     }
 
-    // Lightweight edge atmospheric framing (zero full-screen software bitmap blit!)
-    const gx = Math.max(0, Math.min(this.terrainCols - 1, Math.floor(this.camX / 64)));
-    const gy = Math.max(0, Math.min(this.terrainRows - 1, Math.floor(this.camY / 64)));
-    const biome = this.biomeCache[gy * this.terrainCols + gx] ?? 'shrine';
-    ctx.fillStyle = BIOME_LABELS[biome].fog;
-    ctx.fillRect(0, 0, this.viewW, 18);
-    ctx.fillRect(0, this.viewH - 18, this.viewW, 18);
-    ctx.fillRect(0, 18, 18, this.viewH - 36);
-    ctx.fillRect(this.viewW - 18, 18, 18, this.viewH - 36);
+    // Silky pre-baked soft radial vignette (replaces harsh 18px solid rectangle edge bars!)
+    if (this.vignetteCanvas) {
+      ctx.drawImage(this.vignetteCanvas, 0, 0);
+    }
   }
 
   private renderSpeedLines(ctx: CanvasRenderingContext2D, alpha: number) {
@@ -6454,6 +8052,92 @@ export class YokaiGameEngine {
     }
     ctx.stroke();
     ctx.restore();
+  }
+
+  private renderWaypointIndicators(ctx: CanvasRenderingContext2D, left: number, top: number) {
+    const cx = this.viewW * 0.5;
+    const cy = this.viewH * 0.5;
+    const margin = 42;
+    const right = left + this.viewW;
+    const bottom = top + this.viewH;
+    const pulse = 1 + Math.sin(this.renderNow * 0.009) * 0.12;
+
+    const drawChevron = (tx: number, ty: number, color: string, label: string, size = 10) => {
+      if (tx >= left + 24 && tx <= right - 24 && ty >= top + 24 && ty <= bottom - 24) return;
+      const sx = tx - left;
+      const sy = ty - top;
+      const dx = sx - cx;
+      const dy = sy - cy;
+      const angle = Math.atan2(dy, dx);
+      const maxX = Math.max(40, cx - margin);
+      const maxY = Math.max(40, cy - margin);
+      const t = Math.min(maxX / Math.max(1, Math.abs(dx)), maxY / Math.max(1, Math.abs(dy)));
+      const ix = cx + dx * t;
+      const iy = cy + dy * t;
+      const distM = Math.round(Math.hypot(tx - this.px, ty - this.py) / 32);
+
+      ctx.save();
+      ctx.translate(ix, iy);
+      ctx.save();
+      ctx.rotate(angle);
+      ctx.scale(pulse, pulse);
+      ctx.fillStyle = '#090b12';
+      ctx.beginPath();
+      ctx.moveTo(size + 3, 0);
+      ctx.lineTo(-size, -size * 0.85);
+      ctx.lineTo(-size * 0.45, 0);
+      ctx.lineTo(-size, size * 0.85);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(size, 0);
+      ctx.lineTo(-size * 0.72, -size * 0.65);
+      ctx.lineTo(-size * 0.25, 0);
+      ctx.lineTo(-size * 0.72, size * 0.65);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      ctx.font = '700 10px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#090b12';
+      ctx.fillText(`${label} ${distM}m`, 1, size + 12);
+      ctx.fillStyle = color;
+      ctx.fillText(`${label} ${distM}m`, 0, size + 11);
+      ctx.restore();
+    };
+
+    // 1. Uncollected Golden Treasure Chests (never miss an offscreen chest!)
+    for (let i = 0; i < this.pickups.length; i++) {
+      const p = this.pickups[i];
+      if (p.kind === 'chest') {
+        drawChevron(p.x, p.y, '#fde047', 'PETI', 11);
+      }
+    }
+
+    // 2. Active Boss off-screen
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (e.isBoss && e.state !== 'ko') {
+        drawChevron(e.x, e.y, '#fb7185', 'BOS', 12);
+      }
+    }
+
+    // 3. Nearest Ready Healing Shrine when HP < 55%
+    if (this.pHp / this.pStats.maxHp < 0.55) {
+      let best: { x: number; y: number } | null = null;
+      let bestD = Infinity;
+      for (let i = 0; i < this.world.shrines.length; i++) {
+        const s = this.world.shrines[i];
+        if ((this.shrineCooldowns.get(s.id) ?? 0) > 0) continue;
+        const d = Math.hypot(s.x - this.px, s.y - this.py);
+        if (d < bestD) {
+          bestD = d;
+          best = s;
+        }
+      }
+      if (best) drawChevron(best.x, best.y, '#6ee7b7', 'KUIL', 10);
+    }
   }
 
   private renderMinimap(c: HTMLCanvasElement) {

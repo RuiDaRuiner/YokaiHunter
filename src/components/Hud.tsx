@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { BookOpen, Flame, Pause, Repeat, Shield, Swords, Volume2, VolumeX } from 'lucide-react';
+import { BookOpen, Flame, Pause, Repeat, Shield, Skull, Swords, Volume2, VolumeX } from 'lucide-react';
 import { BIOME_LABELS, WEATHER_LABELS, getCharacterById, getSkillById, getWeaponById } from '../game/catalog';
 import { drawSkillIconDataUrl, drawWeaponIconDataUrl } from '../game/sprites';
 import type { HudSnapshot, PersistentSave } from '../game/types';
@@ -10,7 +10,9 @@ interface HudProps {
   onBindMinimap: (canvas: HTMLCanvasElement | null) => void;
   onSelectSlot: (idx: number) => void;
   onTriggerUlt: () => void;
+  onCycleUlt: () => void;
   onSummonBoss: () => void;
+  onAddCurse: () => void;
   onToggleAutoAttack: () => void;
   onOpenArmory: () => void;
   onOpenBestiary: () => void;
@@ -30,7 +32,9 @@ export function Hud({
   onBindMinimap,
   onSelectSlot,
   onTriggerUlt,
+  onCycleUlt,
   onSummonBoss,
+  onAddCurse,
   onToggleAutoAttack,
   onOpenArmory,
   onOpenBestiary,
@@ -60,18 +64,24 @@ export function Hud({
     return map;
   }, [hud.activeSkills]);
 
-  const hpPct = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
-  const ghostHpPct = Math.max(0, Math.min(100, (hud.ghostHp / Math.max(1, hud.maxHp)) * 100));
-  const spiritPct = Math.max(0, Math.min(100, (hud.spirit / Math.max(1, hud.maxSpirit)) * 100));
-  const xpPct = Math.max(0, Math.min(100, (hud.xp / Math.max(1, hud.xpToNext)) * 100));
+  const hpRatio = Math.max(0, Math.min(1, hud.hp / Math.max(1, hud.maxHp)));
+  const ghostHpRatio = Math.max(0, Math.min(1, hud.ghostHp / Math.max(1, hud.maxHp)));
+  const spiritRatio = Math.max(0, Math.min(1, hud.spirit / Math.max(1, hud.maxSpirit)));
+  const xpRatio = Math.max(0, Math.min(1, hud.xp / Math.max(1, hud.xpToNext)));
   const biome = BIOME_LABELS[hud.biome];
   const char = getCharacterById(hud.characterId);
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none">
       {/* Top-Left: Character, Vitality, Spirit, XP & Biome/Weather */}
-      <div className="fixed top-4 left-4 flex flex-col gap-2 w-[245px] sm:w-[275px]">
-        <div className="bg-[#0d1018]/88 border border-[#d4a65a]/45 p-2.5 shadow-[0_4px_16px_rgba(0,0,0,0.55)]">
+      <div
+        className="fixed flex flex-col gap-1.5 sm:gap-2 w-[166px] sm:w-[275px]"
+        style={{
+          top: 'max(10px, env(safe-area-inset-top))',
+          left: 'max(10px, env(safe-area-inset-left))',
+        }}
+      >
+        <div className="bg-[#0d1018]/88 border border-[#d4a65a]/45 p-1.5 sm:p-2.5 shadow-[0_4px_16px_rgba(0,0,0,0.55)]">
           <div className="flex items-baseline justify-between mb-1">
             <span className="text-[10px] font-bold tracking-widest uppercase text-[#f3d18d] truncate">
               Lv.{hud.level} {char.name}
@@ -83,12 +93,12 @@ export function Hud({
           {/* HP Bar */}
           <div className="relative h-3.5 bg-[#1b1f2c] border border-[#090b12] overflow-hidden">
             <div
-              className="absolute inset-y-0 left-0 bg-[#fde68a] transition-all duration-300"
-              style={{ width: `${ghostHpPct}%` }}
+              className="absolute inset-0 bg-[#fde68a] origin-left transition-transform duration-300 will-change-transform"
+              style={{ transform: `scaleX(${ghostHpRatio})` }}
             />
             <div
-              className="absolute inset-y-0 left-0 bg-[#e11d48]"
-              style={{ width: `${hpPct}%` }}
+              className="absolute inset-0 bg-[#e11d48] origin-left will-change-transform"
+              style={{ transform: `scaleX(${hpRatio})` }}
             />
             <div className="absolute inset-x-0 top-0 h-1 bg-white/25" />
           </div>
@@ -96,15 +106,15 @@ export function Hud({
           {/* Spirit Bar */}
           <div className="flex items-center justify-between mt-1.5 mb-0.5">
             <span className="text-[10px] font-bold tracking-widest uppercase text-[#7dd3fc]">
-              Spirit {hud.ultReady ? '[Q SIAP]' : ''}
+              Spirit {hud.ultReady ? `[Q] ${hud.ultName}` : ''}
             </span>
             <span className="text-[10px] font-mono-num text-[#bae6fd]">{hud.spirit}%</span>
           </div>
           <div className="relative h-2 bg-[#162030] border border-[#090b12] overflow-hidden">
             <div
-              className="absolute inset-y-0 left-0"
+              className="absolute inset-0 origin-left will-change-transform"
               style={{
-                width: `${spiritPct}%`,
+                transform: `scaleX(${spiritRatio})`,
                 backgroundColor: hud.ultReady ? '#fde047' : '#38bdf8',
               }}
             />
@@ -113,8 +123,8 @@ export function Hud({
           {/* XP Bar */}
           <div className="relative h-1.5 bg-[#111520] mt-2 overflow-hidden">
             <div
-              className="absolute inset-y-0 left-0 bg-[#34d399]"
-              style={{ width: `${xpPct}%` }}
+              className="absolute inset-0 bg-[#34d399] origin-left will-change-transform"
+              style={{ transform: `scaleX(${xpRatio})` }}
             />
           </div>
         </div>
@@ -129,20 +139,43 @@ export function Hud({
         </div>
 
         {hud.combo >= 3 && (
-          <div className="px-1 flex items-baseline gap-2 hud-text-shadow">
-            <span className="text-2xl font-display font-bold text-[#fde047] hud-stroke">
-              {hud.combo}
-            </span>
-            <span className="text-[11px] font-bold tracking-wider uppercase text-[#fda4af]">
-              Kombo
-            </span>
+          <div className="px-1 flex flex-col gap-0.5 hud-text-shadow max-w-[155px]">
+            <div className="flex items-baseline gap-2">
+              <span
+                className={`text-2xl font-display font-bold hud-stroke ${
+                  hud.comboFeverActive ? 'text-[#fde047]' : 'text-[#fef3c7]'
+                }`}
+              >
+                {hud.combo}
+              </span>
+              <span
+                className={`text-[11px] font-bold tracking-wider uppercase ${
+                  hud.comboFeverActive ? 'text-[#fde047]' : 'text-[#fda4af]'
+                }`}
+              >
+                {hud.comboFeverActive ? 'Kombo Fever' : 'Kombo'}
+              </span>
+            </div>
+            <div className="h-1 bg-[#141724]/85 overflow-hidden">
+              <div
+                className={`h-full origin-left will-change-transform ${
+                  hud.comboFeverActive ? 'bg-[#fde047]' : 'bg-[#fb7185]'
+                }`}
+                style={{
+                  transform: `scaleX(${Math.max(0, Math.min(1, hud.comboTimer / 2.85))})`,
+                }}
+              />
+            </div>
           </div>
         )}
       </div>
 
       {/* Top-Center: Stage / Wave / Timer + Colossal Boss Bar */}
-      <div className="fixed top-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 w-[min(520px,54vw)]">
-        <div className="flex items-center gap-2 text-[11px] font-mono-num text-[#f3efe6] hud-text-shadow whitespace-nowrap">
+      <div
+        className="fixed left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 sm:gap-2 w-[min(520px,58vw)]"
+        style={{ top: 'max(10px, env(safe-area-inset-top))' }}
+      >
+        <div className="hidden md:flex items-center gap-2 text-[11px] font-mono-num text-[#f3efe6] hud-text-shadow whitespace-nowrap">
           <span className="font-display font-bold text-[#fde68a]">
             STAGE {hud.stageId}{hud.stageLoop > 0 ? ` (+${hud.stageLoop})` : ''}
           </span>
@@ -153,8 +186,70 @@ export function Hud({
           <span aria-hidden="true">·</span>
           <span>{formatTime(hud.elapsed)}</span>
           <span aria-hidden="true">·</span>
+          <span className="font-bold tracking-wider" style={{ color: hud.threatColor }}>
+            {hud.threatLabel}
+          </span>
+          <span aria-hidden="true">·</span>
           <span className="text-[#fda4af]">{hud.enemyCount} Yokai</span>
         </div>
+        <div className="flex md:hidden items-center gap-1.5 text-[9px] font-mono-num text-[#f3efe6] hud-text-shadow whitespace-nowrap mt-[92px] sm:mt-0">
+          <span className="font-display font-bold text-[#fde68a]">S{hud.stageId}</span>
+          <span>·</span>
+          <span>G{hud.waveNumber}</span>
+          <span>·</span>
+          <span>{formatTime(hud.elapsed)}</span>
+          <span>·</span>
+          <span className="font-bold" style={{ color: hud.threatColor }}>
+            {hud.threatLabel}
+          </span>
+        </div>
+
+        {hud.activeEvent && hud.activeEventName && hud.activeEventDuration > 0 && (() => {
+          const evColor =
+            hud.activeEvent === 'blood_moon_frenzy'
+              ? '#fb7185'
+              : hud.activeEvent === 'treasure_rush'
+              ? '#fde047'
+              : hud.activeEvent === 'elite_ambush'
+              ? '#c084fc'
+              : '#38bdf8';
+          const evRatio = Math.max(0, Math.min(1, hud.activeEventTimer / Math.max(0.1, hud.activeEventDuration)));
+          return (
+            <div
+              className="w-[min(280px,54vw)] bg-[#0d1018]/92 border px-2.5 py-1 shadow-md"
+              style={{ borderColor: `${evColor}b3` }}
+            >
+              <div className="flex items-center justify-between text-[10px] font-mono-num font-bold tracking-wider uppercase mb-0.5">
+                <span style={{ color: evColor }}>{hud.activeEventName}</span>
+                <span className="text-[#f8fafc]">{Math.ceil(hud.activeEventTimer)}d</span>
+              </div>
+              <div className="h-1 bg-[#141824] overflow-hidden">
+                <div
+                  className="h-full origin-left will-change-transform"
+                  style={{ transform: `scaleX(${evRatio})`, backgroundColor: evColor }}
+                />
+              </div>
+            </div>
+          );
+        })()}
+
+        {!hud.boss && hud.stageKillGoal && hud.stageKillGoal > 0 && (
+          <div className="flex items-center gap-2 w-[min(240px,46vw)]">
+            <div className="flex-1 h-1.5 bg-[#121622]/90 border border-[#d4a65a]/30 overflow-hidden">
+              <div
+                className="h-full bg-[#fb7185] origin-left will-change-transform"
+                style={{
+                  transform: `scaleX(${Math.max(0, Math.min(1, (hud.stageKills ?? 0) / hud.stageKillGoal))})`,
+                }}
+              />
+            </div>
+            <span className="text-[9px] font-mono-num text-[#fde68a]/90 hud-text-shadow whitespace-nowrap">
+              {Math.max(0, hud.stageKillGoal - (hud.stageKills ?? 0)) === 0
+                ? 'Bos Siap!'
+                : `Bos ${Math.max(0, hud.stageKillGoal - (hud.stageKills ?? 0))} kill`}
+            </span>
+          </div>
+        )}
 
         {hud.boss && (
           <div className="w-full bg-[#0d1018]/92 border-2 border-[#e11d48]/80 px-3.5 py-2 shadow-md">
@@ -203,8 +298,14 @@ export function Hud({
       </div>
 
       {/* Top-Right: Utility Buttons + Minimap */}
-      <div className="fixed top-4 right-4 flex flex-col items-end gap-2">
-        <div className="flex items-center gap-1.5 pointer-events-auto">
+      <div
+        className="fixed flex flex-col items-end gap-1.5 sm:gap-2"
+        style={{
+          top: 'max(10px, env(safe-area-inset-top))',
+          right: 'max(10px, env(safe-area-inset-right))',
+        }}
+      >
+        <div className="flex flex-wrap justify-end items-center gap-1 sm:gap-1.5 pointer-events-auto max-w-[164px] sm:max-w-none">
           <button
             type="button"
             tabIndex={-1}
@@ -247,6 +348,27 @@ export function Hud({
             className="w-9 h-9 flex items-center justify-center bg-[#0d1018]/90 hover:bg-[#1f2638] border border-[#d4a65a]/45 text-[#f3d18d] cursor-pointer"
           >
             <BookOpen className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            title={`Kutukan [C]: Lv.${hud.curseLevel}/10 (+${hud.curseLevel * 25}% Magatama, +${hud.curseLevel * 18}% XP, +${hud.curseLevel * 15}% Skor · Musuh lebih ganas)`}
+            aria-label="Tambah Kutukan"
+            disabled={hud.curseLevel >= 10}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onAddCurse();
+            }}
+            className={`relative h-9 px-2 flex items-center justify-center gap-1 border cursor-pointer disabled:opacity-55 ${
+              hud.curseLevel > 0
+                ? 'bg-[#3b0d1b]/92 border-[#fb7185]/80 text-[#fda4af]'
+                : 'bg-[#0d1018]/90 hover:bg-[#2a1220] border-[#d4a65a]/45 text-[#fda4af]'
+            }`}
+          >
+            <Skull className="w-3.5 h-3.5" />
+            <span className="text-[10px] font-mono-num font-bold leading-none">
+              {hud.curseLevel > 0 ? `+${hud.curseLevel}` : 'C'}
+            </span>
           </button>
           <button
             type="button"
@@ -296,22 +418,29 @@ export function Hud({
             ref={miniRef}
             width={116}
             height={116}
-            className="block w-[104px] h-[104px] sm:w-[116px] sm:h-[116px] pixelated"
+            className="block w-[74px] h-[74px] sm:w-[116px] sm:h-[116px] pixelated"
           />
-          <div className="mt-1 flex items-center justify-between text-[10px] font-mono-num text-[#dfd5c2] px-0.5">
+          <div className="mt-1 flex items-center justify-between text-[9px] sm:text-[10px] font-mono-num text-[#dfd5c2] px-0.5">
             <span>Skor {hud.score}</span>
-            <span>Kill {hud.kills}</span>
+            <span className="hidden sm:inline">Kill {hud.kills}</span>
           </div>
-          <div className="flex items-center justify-between text-[10px] font-mono-num text-[#fde047] px-0.5">
-            <span>Magatama</span>
+          <div className="flex items-center justify-between text-[9px] sm:text-[10px] font-mono-num text-[#fde047] px-0.5">
+            <span className="hidden sm:inline">Magatama</span>
+            <span className="sm:hidden">Mgt</span>
             <span>{hud.coins.toLocaleString('id-ID')}</span>
           </div>
         </div>
 
         {hud.nearShrine && (
-          <div className="bg-[#0d1018]/92 border border-[#34d399]/60 px-2.5 py-1 text-[11px] font-semibold text-[#6ee7b7]">
-            [F] Pulihkan HP & Spirit
-          </div>
+          (hud.nearShrineCooldownSec ?? 0) > 0 ? (
+            <div className="bg-[#0d1018]/88 border border-[#64748b]/55 px-2.5 py-1 text-[11px] font-mono-num text-[#cbd5e1]">
+              Kuil mengisi ({hud.nearShrineCooldownSec}d)
+            </div>
+          ) : (
+            <div className="bg-[#0d1018]/92 border border-[#34d399]/75 px-2.5 py-1 text-[11px] font-semibold text-[#6ee7b7]">
+              [F] Pulihkan HP & Spirit
+            </div>
+          )
         )}
         {hud.nearAltarBossIndex && !hud.boss && (
           <div className="bg-[#0d1018]/92 border border-[#f43f5e]/70 px-2.5 py-1 text-[11px] font-semibold text-[#fda4af]">
@@ -321,7 +450,10 @@ export function Hud({
       </div>
 
       {/* Bottom-Center: Active Skills Row + Primary Weapon Quick-Swap Slots */}
-      <div className="fixed bottom-3 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 pointer-events-auto">
+      <div
+        className="fixed left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 sm:gap-1.5 pointer-events-auto scale-[0.82] sm:scale-100 origin-bottom"
+        style={{ bottom: 'max(10px, env(safe-area-inset-bottom))' }}
+      >
         {/* Focused 3-Slot Build Skills + Resonance Label */}
         {hud.activeSkills.length > 0 && (
           <div className="flex flex-col items-center gap-1">
@@ -344,8 +476,8 @@ export function Hud({
                   }`}
                 >
                   <div
-                    className="absolute inset-x-0 bottom-0 bg-white/10"
-                    style={{ height: `${(1 - sk.cooldownRatio) * 100}%` }}
+                    className="absolute inset-0 bg-white/10 origin-bottom will-change-transform"
+                    style={{ transform: `scaleY(${Math.max(0, Math.min(1, 1 - sk.cooldownRatio))})` }}
                   />
                   <img
                     src={skillIcons[sk.skillId]}
@@ -366,7 +498,7 @@ export function Hud({
         )}
 
         {/* Primary Weapon Quick-Swap + Dash + Ult */}
-        <div className="flex items-end gap-2">
+        <div className="flex items-end gap-1.5 sm:gap-2">
           {hud.equippedSlots.map((id, idx) => {
             const w = getWeaponById(id);
             const lvl = save.weaponLevels[id] ?? 1;
@@ -380,7 +512,7 @@ export function Hud({
                   e.currentTarget.blur();
                   onSelectSlot(idx);
                 }}
-                className={`relative w-12 h-12 sm:w-13 sm:h-13 flex flex-col items-center justify-center border-2 transition-transform cursor-pointer ${
+                className={`relative w-11 h-11 sm:w-13 sm:h-13 flex flex-col items-center justify-center border-2 transition-transform cursor-pointer ${
                   active
                     ? 'bg-[#221c2c]/95 border-[#fde047] -translate-y-1 shadow-[0_6px_14px_rgba(253,224,71,0.22)]'
                     : 'bg-[#0d1018]/88 border-[#d4a65a]/35 hover:border-[#d4a65a]/75'
@@ -397,43 +529,59 @@ export function Hud({
                 <img
                   src={weaponIcons[id]}
                   alt={w.name}
-                  className="w-8 h-8 sm:w-9 sm:h-9 pixelated pointer-events-none"
+                  className="w-7 h-7 sm:w-9 sm:h-9 pixelated pointer-events-none"
                 />
               </button>
             );
           })}
 
           <div
-            className="relative w-11 h-11 sm:w-12 sm:h-12 flex flex-col items-center justify-center bg-[#0d1018]/88 border border-[#38bdf8]/45 text-[9px] font-bold text-[#7dd3fc] overflow-hidden"
+            className="hidden sm:flex relative w-11 h-11 sm:w-12 sm:h-12 flex-col items-center justify-center bg-[#0d1018]/88 border border-[#38bdf8]/45 text-[9px] font-bold text-[#7dd3fc] overflow-hidden"
             title="Dash (Space)"
           >
             <div
-              className="absolute inset-x-0 bottom-0 bg-[#38bdf8]/25"
-              style={{ height: `${hud.dashReadyRatio * 100}%` }}
+              className="absolute inset-0 bg-[#38bdf8]/25 origin-bottom will-change-transform"
+              style={{ transform: `scaleY(${Math.max(0, Math.min(1, hud.dashReadyRatio))})` }}
             />
             <Shield className="w-3.5 h-3.5 relative" />
             <span className="relative mt-0.5">SPC</span>
           </div>
 
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onTriggerUlt();
-            }}
-            disabled={!hud.ultReady}
-            className={`relative w-12 h-12 sm:w-13 sm:h-13 flex flex-col items-center justify-center border-2 text-[10px] font-bold cursor-pointer ${
-              hud.ultReady
-                ? 'bg-[#4c0519]/95 border-[#fde047] text-[#fde047]'
-                : 'bg-[#0d1018]/80 border-[#475569]/50 text-[#94a3b8] opacity-75 cursor-default'
-            }`}
-            title="Tsukuyomi Cleave (Q)"
-            aria-label="Ultimate Tsukuyomi Cleave"
-          >
-            <Flame className="w-4 h-4" />
-            <span>ULT Q</span>
-          </button>
+          <div className="hidden sm:flex items-end gap-1">
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onTriggerUlt();
+              }}
+              disabled={!hud.ultReady}
+              className={`relative w-14 h-12 sm:h-13 flex flex-col items-center justify-center border-2 text-[9px] font-bold cursor-pointer px-1 ${
+                hud.ultReady
+                  ? 'bg-[#2a1020]/95 text-[#fde047]'
+                  : 'bg-[#0d1018]/80 border-[#475569]/50 text-[#94a3b8] opacity-75 cursor-default'
+              }`}
+              style={hud.ultReady ? { borderColor: hud.ultColor, boxShadow: `0 0 14px ${hud.ultColor}55` } : undefined}
+              title={`${hud.ultName} (Q)`}
+              aria-label={`Ultimate ${hud.ultName}`}
+            >
+              <Flame className="w-4 h-4" style={{ color: hud.ultReady ? hud.ultColor : undefined }} />
+              <span className="truncate max-w-full">Q · ULT</span>
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onCycleUlt();
+              }}
+              className="w-7 h-12 sm:h-13 flex flex-col items-center justify-center border border-[#d4a65a]/45 bg-[#0d1018]/88 hover:bg-[#1e2538] text-[9px] font-mono-num font-bold text-[#fde68a] cursor-pointer"
+              title="Ganti Ultimate (U)"
+              aria-label="Ganti Ultimate"
+            >
+              <span>U</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

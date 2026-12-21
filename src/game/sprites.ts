@@ -925,68 +925,137 @@ export class SpriteAtlas {
   }
 
   private bakeProps() {
-    // Grand Crimson Torii Gate (64x56)
+    // Grand Crimson Torii Gate (64x56) with shimenawa rope, shide zigzags & gilded caps
     const torii = makeCanvas(64, 56);
     const t = torii.getContext('2d')!;
-    px(t, 12, 12, '#991b1b', 6, 44);
-    px(t, 46, 12, '#991b1b', 6, 44);
+    // Pillars with cylindrical highlight & shadow side
+    px(t, 12, 12, '#7f1d1d', 6, 44);
+    px(t, 46, 12, '#7f1d1d', 6, 44);
     px(t, 13, 12, '#dc2626', 3, 42);
     px(t, 47, 12, '#dc2626', 3, 42);
-    px(t, 10, 50, '#1e293b', 10, 6);
-    px(t, 44, 50, '#1e293b', 10, 6);
+    px(t, 14, 14, '#f87171', 1, 36);
+    px(t, 48, 14, '#f87171', 1, 36);
+    // Stone base plinths with top rim highlight
+    px(t, 10, 49, '#0f172a', 10, 7);
+    px(t, 44, 49, '#0f172a', 10, 7);
+    px(t, 11, 50, '#334155', 8, 2);
+    px(t, 45, 50, '#334155', 8, 2);
+    // Gilded bronze pillar collars
+    px(t, 12, 47, '#d97706', 6, 2);
+    px(t, 46, 47, '#d97706', 6, 2);
+    px(t, 13, 47, '#fde047', 3, 1);
+    px(t, 47, 47, '#fde047', 3, 1);
+    // Curved upper lintel (kasagi) with gold end-caps
     px(t, 4, 8, '#dc2626', 56, 5);
+    px(t, 5, 9, '#ef4444', 54, 1);
     px(t, 2, 5, '#0f172a', 60, 4);
-    px(t, 0, 4, '#1e293b', 4, 3);
-    px(t, 60, 4, '#1e293b', 4, 3);
-    px(t, 8, 18, '#b91c1c', 48, 4);
-    px(t, 28, 11, '#0f172a', 8, 9);
-    px(t, 30, 13, '#fde047', 4, 5);
+    px(t, 4, 5, '#334155', 56, 1);
+    px(t, 0, 3, '#1e293b', 4, 3);
+    px(t, 60, 3, '#1e293b', 4, 3);
+    px(t, 0, 4, '#fbbf24', 2, 2);
+    px(t, 62, 4, '#fbbf24', 2, 2);
+    // Lower tie beam (nuki) + wedges
+    px(t, 8, 18, '#991b1b', 48, 4);
+    px(t, 9, 18, '#dc2626', 46, 2);
+    px(t, 7, 19, '#1e293b', 3, 3);
+    px(t, 54, 19, '#1e293b', 3, 3);
+    // Braided sacred shimenawa rope + white shide paper zigzags
+    for (let x = 18; x < 46; x += 3) {
+      const sag = Math.round(Math.sin(((x - 18) / 28) * Math.PI) * 3);
+      px(t, x, 22 + sag, '#d97706', 3, 2);
+      px(t, x + 1, 22 + sag, '#fde68a', 1, 1);
+    }
+    for (const sx of [21, 31, 41]) {
+      const sag = Math.round(Math.sin(((sx - 18) / 28) * Math.PI) * 3);
+      px(t, sx, 24 + sag, '#f8fafc', 2, 3);
+      px(t, sx + 1, 26 + sag, '#e2e8f0', 2, 3);
+      px(t, sx, 28 + sag, '#f8fafc', 2, 2);
+    }
+    // Center tablet plaque (gakuzuka) with gold kanji gleam
+    px(t, 28, 10, '#0f172a', 8, 10);
+    px(t, 29, 11, '#1e1b2e', 6, 8);
+    px(t, 30, 12, '#fde047', 4, 6);
+    px(t, 31, 13, '#fef9c3', 2, 4);
     applyOutline(torii, '#08090f');
     this.props.set('torii', torii);
 
-    // Stone Lantern (16x24)
+    // Ornate Stone Lantern (16x24) with pagoda eaves & warm layered flame
     const lantern = makeCanvas(16, 24);
     const l = lantern.getContext('2d')!;
-    px(l, 4, 20, '#475569', 8, 4);
-    px(l, 6, 11, '#64748b', 4, 9);
-    px(l, 4, 6, '#334155', 8, 6);
-    px(l, 5, 7, '#fef08a', 6, 4);
+    px(l, 3, 20, '#334155', 10, 4);
+    px(l, 4, 20, '#64748b', 8, 1);
+    px(l, 6, 12, '#475569', 4, 8);
+    px(l, 6, 12, '#94a3b8', 1, 8);
+    px(l, 4, 11, '#64748b', 8, 2);
+    px(l, 4, 6, '#334155', 8, 5);
+    // Moss accents
+    px(l, 4, 21, '#15803d', 2, 2);
+    px(l, 10, 22, '#16a34a', 2, 1);
+    // Layered glowing fire-box core
+    px(l, 5, 7, '#f59e0b', 6, 4);
+    px(l, 5, 7, '#fef08a', 6, 3);
     px(l, 6, 8, '#ffffff', 4, 2);
-    px(l, 2, 4, '#475569', 12, 3);
-    px(l, 5, 2, '#64748b', 6, 2);
+    // Curved pagoda roof + finial jewel (hoju)
+    px(l, 1, 4, '#334155', 14, 2);
+    px(l, 3, 3, '#64748b', 10, 2);
+    px(l, 5, 2, '#94a3b8', 6, 1);
+    px(l, 7, 0, '#fbbf24', 2, 2);
     applyOutline(lantern, '#08090f');
     this.props.set('lantern', lantern);
 
-    // Healing Shrine Altar (36x36)
+    // Healing Shrine Altar (36x36) with jade-gold spirit core & hanging bells
     const shrine = makeCanvas(36, 36);
     const s = shrine.getContext('2d')!;
-    px(s, 4, 24, '#334155', 28, 10);
-    px(s, 6, 22, '#64748b', 24, 3);
-    px(s, 8, 10, '#991b1b', 20, 13);
-    px(s, 12, 13, '#fef08a', 12, 8);
-    px(s, 15, 15, '#ffffff', 6, 4);
-    px(s, 3, 6, '#1e293b', 30, 5);
-    px(s, 6, 3, '#334155', 24, 4);
-    px(s, 14, 1, '#fde047', 8, 3);
+    px(s, 3, 26, '#1e293b', 30, 8);
+    px(s, 4, 24, '#475569', 28, 3);
+    px(s, 5, 24, '#94a3b8', 26, 1);
+    px(s, 7, 11, '#7f1d1d', 22, 13);
+    px(s, 8, 11, '#b91c1c', 18, 12);
+    // Twin side pillars with gold trim
+    px(s, 7, 11, '#dc2626', 3, 13);
+    px(s, 26, 11, '#dc2626', 3, 13);
+    // Luminous jade-gold sanctuary window
+    px(s, 12, 13, '#0e7490', 12, 9);
+    px(s, 13, 14, '#34d399', 10, 7);
+    px(s, 15, 15, '#fef08a', 6, 5);
+    px(s, 16, 16, '#ffffff', 4, 3);
+    // Golden hanging suzu bells & rope
+    px(s, 11, 12, '#fde047', 14, 1);
+    px(s, 16, 12, '#fbbf24', 4, 3);
+    // Sweeping dark slate roof + golden ridge finial
+    px(s, 1, 7, '#0f172a', 34, 4);
+    px(s, 3, 5, '#1e293b', 30, 3);
+    px(s, 6, 3, '#334155', 24, 3);
+    px(s, 12, 1, '#f59e0b', 12, 2);
+    px(s, 14, 0, '#fde047', 8, 2);
     applyOutline(shrine, '#08090f');
     this.props.set('shrine', shrine);
 
-    // Bamboo cluster (24x44)
+    // Lush Bamboo cluster (24x44) with glossy highlights & layered canopy
     const bamboo = makeCanvas(24, 44);
     const b = bamboo.getContext('2d')!;
-    px(b, 5, 6, '#15803d', 4, 38);
-    px(b, 6, 6, '#4ade80', 1, 36);
-    px(b, 13, 2, '#166534', 4, 42);
-    px(b, 14, 2, '#22c55e', 1, 40);
-    px(b, 9, 14, '#15803d', 3, 30);
-    for (let y = 10; y < 40; y += 7) {
-      px(b, 5, y, '#052e16', 4, 1);
+    px(b, 4, 7, '#14532d', 4, 37);
+    px(b, 5, 7, '#22c55e', 2, 36);
+    px(b, 6, 7, '#86efac', 1, 34);
+    px(b, 13, 2, '#14532d', 4, 42);
+    px(b, 14, 2, '#16a34a', 2, 41);
+    px(b, 15, 2, '#4ade80', 1, 39);
+    px(b, 9, 13, '#15803d', 3, 31);
+    px(b, 10, 13, '#4ade80', 1, 29);
+    for (let y = 10; y < 41; y += 6) {
+      px(b, 4, y, '#052e16', 4, 1);
+      px(b, 4, y + 1, '#bbf7d0', 3, 1);
       px(b, 13, y - 2, '#052e16', 4, 1);
+      px(b, 13, y - 1, '#86efac', 3, 1);
     }
-    px(b, 1, 8, '#22c55e', 6, 3);
-    px(b, 15, 6, '#4ade80', 7, 3);
-    px(b, 2, 18, '#16a34a', 5, 2);
-    px(b, 16, 16, '#22c55e', 6, 2);
+    // Layered bamboo leaf plumes
+    px(b, 0, 7, '#16a34a', 7, 3);
+    px(b, 1, 6, '#4ade80', 5, 2);
+    px(b, 15, 4, '#15803d', 8, 3);
+    px(b, 16, 3, '#86efac', 6, 2);
+    px(b, 1, 17, '#16a34a', 6, 2);
+    px(b, 15, 14, '#22c55e', 7, 2);
+    px(b, 16, 23, '#16a34a', 6, 2);
     applyOutline(bamboo, '#07120e');
     this.props.set('bamboo', bamboo);
 
@@ -1285,8 +1354,13 @@ export function createDetailedWeaponCanvas(weapon: WeaponDef): HTMLCanvasElement
           px(ctx, bx, by + 2, weapon.trailColor, 1, 1);
         }
       }
-      // Razor tip gleam
+      // Razor tip gleam + upper fuller specular glint
       px(ctx, 20 + bladeLen - 1, 14 - Math.floor(((bladeLen - 1) ** 2) / (bladeLen * 7.5)), '#ffffff', 2, 1);
+      if (tier >= 2) {
+        const midX = 20 + Math.floor(bladeLen * 0.45);
+        const midY = 14 - Math.floor(((bladeLen * 0.45) ** 2) / (bladeLen * 7.5));
+        px(ctx, midX, midY + 1, '#ffffff', 5, 1);
+      }
       // Iconic sakura petals / flame sparks / lightning glint floating off high-tier katanas
       if (weapon.index === 2) {
         px(ctx, 30, 8, '#fda4af', 2, 2);

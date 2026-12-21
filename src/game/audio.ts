@@ -420,6 +420,25 @@ class SoundEngine {
     this.playTone(95, 42, 0.18, 'triangle', 0.08);
   }
 
+  public perfectDodge() {
+    if (!this.canPlay('perfect_dodge', 180)) return;
+    // Crisp crystalline time-slip shimmer chime
+    this.playTone(880, 1760, 0.16, 'sine', 0.065);
+    this.playTone(1318.51, 1975.53, 0.18, 'triangle', 0.045, 0.035);
+    this.playNoise(0.12, 'highpass', 2200, 4200, 1.4, 0.045);
+  }
+
+  public comboMilestone(combo: number) {
+    if (!this.canPlay('combo_milestone', 400)) return;
+    // Bright heroic taiko tap + ascending pentatonic harmonic flourish
+    const lift = combo >= 100 ? 1.18 : combo >= 50 ? 1.09 : 1.0;
+    this.playTone(135, 58, 0.2, 'triangle', 0.09);
+    const notes = [587.33, 783.99, 1174.66, 1567.98];
+    notes.forEach((n, i) => {
+      this.playTone(n * lift, n * lift * 1.015, 0.26, i % 2 === 0 ? 'triangle' : 'sine', 0.052, i * 0.042);
+    });
+  }
+
   public bossDefeat() {
     // Massive celebratory taiko strike + heroic pentatonic shrine fanfare!
     this.playTone(110, 42, 0.48, 'triangle', 0.12);

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { X } from 'lucide-react';
-import { META_UPGRADES, WEAPONS } from '../game/catalog';
+import { META_UPGRADES, ULTIMATES, WEAPONS } from '../game/catalog';
 import {
   computeMetaUpgradeCost,
   computeWeaponUpgradeCost,
@@ -8,7 +8,7 @@ import {
   getWeaponDamageAtLevel,
 } from '../game/rules';
 import { drawWeaponIconDataUrl } from '../game/sprites';
-import type { PersistentSave, WeaponFamily } from '../game/types';
+import type { PersistentSave, UltimateId, WeaponFamily } from '../game/types';
 
 interface ArmoryModalProps {
   save: PersistentSave;
@@ -16,11 +16,12 @@ interface ArmoryModalProps {
   onUnlockWeapon: (weaponId: string) => void;
   onUpgradeWeapon: (weaponId: string) => void;
   onEquipWeapon: (weaponId: string) => void;
+  onSelectUltimate: (ultId: UltimateId) => void;
   onBuyMeta: (metaId: string) => void;
 }
 
 const FAMILY_LABELS: Array<{ id: 'all' | WeaponFamily; label: string }> = [
-  { id: 'all', label: 'Semua (30)' },
+  { id: 'all', label: 'Semua (36)' },
   { id: 'katana', label: 'Katana' },
   { id: 'ofuda', label: 'Ofuda' },
   { id: 'shuriken', label: 'Shuriken' },
@@ -43,9 +44,10 @@ export function ArmoryModal({
   onUnlockWeapon,
   onUpgradeWeapon,
   onEquipWeapon,
+  onSelectUltimate,
   onBuyMeta,
 }: ArmoryModalProps) {
-  const [tab, setTab] = useState<'weapons' | 'mastery'>('weapons');
+  const [tab, setTab] = useState<'weapons' | 'ultimates' | 'mastery'>('weapons');
   const [family, setFamily] = useState<'all' | WeaponFamily>('all');
 
   const icons = useMemo(() => {
@@ -71,7 +73,7 @@ export function ArmoryModal({
               Gudang Senjata & Upgrade Hunter
             </h2>
             <p className="text-xs text-[#dfd5c2]/80 mt-0.5 font-mono-num">
-              Magatama: <span className="text-[#fde047] font-bold">{save.coins.toLocaleString('id-ID')}</span> · Terbuka {save.unlockedWeapons.length}/30 · Slot Aktif {save.equippedSlots.length}/5
+              Magatama: <span className="text-[#fde047] font-bold">{save.coins.toLocaleString('id-ID')}</span> · Terbuka {save.unlockedWeapons.length}/36 · Slot Aktif {save.equippedSlots.length}/5
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -84,7 +86,18 @@ export function ArmoryModal({
                   : 'bg-[#171c2b] text-[#e8dfc8] border-[#d4a65a]/35 hover:bg-[#232a40]'
               }`}
             >
-              Senjata (30)
+              Senjata (36)
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('ultimates')}
+              className={`px-3.5 py-2 text-xs font-bold cursor-pointer border ${
+                tab === 'ultimates'
+                  ? 'bg-[#f3d18d] text-[#090b12] border-[#f3d18d]'
+                  : 'bg-[#171c2b] text-[#e8dfc8] border-[#d4a65a]/35 hover:bg-[#232a40]'
+              }`}
+            >
+              Jurus Ulti (5)
             </button>
             <button
               type="button"
@@ -218,6 +231,56 @@ export function ArmoryModal({
                 );
               })}
             </div>
+          </div>
+        ) : tab === 'ultimates' ? (
+          <div className="flex-1 overflow-y-auto game-scroll p-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {ULTIMATES.map((u) => {
+              const active = save.selectedUltimate === u.id;
+              return (
+                <div
+                  key={u.id}
+                  className={`p-4 flex flex-col justify-between gap-3 border-2 ${
+                    active
+                      ? 'bg-[#22172a] border-[#fde047]'
+                      : 'bg-[#151926] border-white/12'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <h3
+                        className="font-display text-lg font-bold"
+                        style={{ color: u.primaryColor }}
+                      >
+                        {u.name}
+                      </h3>
+                      <span
+                        className="text-[10px] font-mono-num font-bold uppercase tracking-wider px-2 py-0.5 bg-[#0b0e16] border border-white/15"
+                        style={{ color: u.accentColor }}
+                      >
+                        {u.inspiration}
+                      </span>
+                    </div>
+                    <div className="text-xs text-[#fde68a]/90 font-semibold mt-0.5">
+                      {u.subtitle}
+                    </div>
+                    <p className="text-xs text-[#cbd5e1] mt-2 leading-relaxed">
+                      {u.description}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onSelectUltimate(u.id)}
+                    className={`w-full py-2.5 text-xs font-bold cursor-pointer border ${
+                      active
+                        ? 'bg-[#fde047] text-[#090b12] border-[#fde047]'
+                        : 'bg-[#1c2235] hover:bg-[#2a3350] text-[#f7f2e8] border-white/15'
+                    }`}
+                  >
+                    {active ? 'Dipasang [Q]' : 'Pasang Ultimate'}
+                  </button>
+                </div>
+              );
+            })}
           </div>
         ) : (
           <div className="flex-1 overflow-y-auto game-scroll p-5 grid grid-cols-1 sm:grid-cols-2 gap-4">

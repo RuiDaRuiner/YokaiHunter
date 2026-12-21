@@ -45,8 +45,8 @@ export function UpgradeModal({
   }, [choices]);
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#07090f]/82 p-4">
-      <div className="w-full max-w-4xl bg-[#101420] border-2 border-[#d4a65a]/75 p-6 shadow-[0_14px_48px_rgba(0,0,0,0.85)]">
+    <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#07090f]/82 p-3 sm:p-4 overflow-y-auto">
+      <div className="w-full max-w-4xl max-h-[94dvh] overflow-y-auto game-scroll bg-[#101420] border-2 border-[#d4a65a]/75 p-4 sm:p-6 shadow-[0_14px_48px_rgba(0,0,0,0.85)] anim-modal-pop">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
           <div>
             <div className="text-xs font-mono-num tracking-widest uppercase text-[#f3d18d]">
@@ -88,14 +88,17 @@ export function UpgradeModal({
                 key={c.uid}
                 type="button"
                 onClick={() => onPick(c)}
-                className={`group text-left p-5 flex flex-col justify-between gap-4 transition-colors cursor-pointer border-2 ${
+                className={`group text-left p-5 flex flex-col justify-between gap-4 transition-transform duration-150 hover:-translate-y-1 cursor-pointer border-2 anim-card-rise ${
                   isEvo
-                    ? 'bg-[#2a1724] hover:bg-[#3a1f30] border-[#fde047]'
+                    ? 'bg-[#2a1724] hover:bg-[#3a1f30] border-[#fde047] shadow-[0_0_24px_rgba(253,224,71,0.22)]'
                     : isSkillStat
                     ? 'bg-[#122030] hover:bg-[#192b40]'
                     : 'bg-[#161b2b] hover:bg-[#1f263c]'
                 }`}
-                style={isEvo ? undefined : { borderColor: `${rarityCol}88` }}
+                style={{
+                  ...(isEvo ? undefined : { borderColor: `${rarityCol}88` }),
+                  animationDelay: `${idx * 65}ms`,
+                }}
               >
                 <div>
                   <div className="flex items-start justify-between gap-2 mb-3">

@@ -25,6 +25,12 @@ export type WeatherType =
   | 'eclipse_void'
   | 'mist_fireflies';
 
+export type EndlessEventType =
+  | 'blood_moon_frenzy'
+  | 'treasure_rush'
+  | 'elite_ambush'
+  | 'spirit_overload';
+
 export type CharacterId = 'akari' | 'kuro' | 'sylpha' | 'kagune';
 
 export type Rarity = 'common' | 'rare' | 'epic' | 'legendary' | 'mythic';
@@ -63,6 +69,25 @@ export type WeaponFamily =
   | 'bow'
   | 'bell';
 
+export type UltimateId =
+  | 'tsukuyomi_cleave'
+  | 'malevolent_shrine'
+  | 'infinite_void_purple'
+  | 'excalibur_starfall'
+  | 'shinra_bankai';
+
+export interface UltimateDef {
+  id: UltimateId;
+  name: string;
+  subtitle: string;
+  inspiration: string;
+  shortLabel: string;
+  primaryColor: string;
+  secondaryColor: string;
+  accentColor: string;
+  description: string;
+}
+
 export type AttackPattern =
   | 'slash_arc'
   | 'great_cleave'
@@ -74,7 +99,11 @@ export type AttackPattern =
   | 'orbital_saws'
   | 'domain_nova'
   | 'homing_swarm'
-  | 'thrust_lance';
+  | 'thrust_lance'
+  | 'black_flash_dash'
+  | 'water_dragon'
+  | 'rasen_spiral'
+  | 'time_slash';
 
 export type WeaponEffect =
   | 'none'
@@ -381,8 +410,12 @@ export interface PersistentSave {
   bestScore: number;
   bestTier: number;
   bestKills: number;
+  bestTimeSec: number;
+  bestStage: number;
+  bestCombo: number;
   selectedCharacter: CharacterId;
   selectedStage: number;
+  selectedUltimate: UltimateId;
   clearedStages: Record<number, number>; // stageId -> clear count
   unlockedWeapons: string[];
   equippedSlots: string[]; // up to 5 quick-swap slots
@@ -462,6 +495,9 @@ export interface HudSnapshot {
   autoAttack: boolean;
   dashReadyRatio: number;
   ultReady: boolean;
+  ultId: UltimateId;
+  ultName: string;
+  ultColor: string;
   rerollsLeft: number;
   boss: BossHudState | null;
   bossesDefeatedCount: number;
@@ -472,7 +508,24 @@ export interface HudSnapshot {
   nextBossIndex: number;
   nextBossKillsLeft: number;
   nearShrine: boolean;
+  nearShrineCooldownSec?: number;
   nearAltarBossIndex: number | null;
+  stageKills?: number;
+  stageKillGoal?: number;
+  comboFeverActive?: boolean;
+  maxComboRun: number;
+  curseLevel: number;
+  threatLabel: string;
+  threatColor: string;
+  activeEvent: EndlessEventType | null;
+  activeEventName: string | null;
+  activeEventTimer: number;
+  activeEventDuration: number;
+  eventsCleared: number;
+  newBestTime: boolean;
+  newBestScore: boolean;
+  newBestStage: boolean;
+  newBestCombo: boolean;
   muted: boolean;
   bannerText: string | null;
   bannerSub: string | null;

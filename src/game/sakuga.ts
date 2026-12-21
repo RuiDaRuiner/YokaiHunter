@@ -337,6 +337,175 @@ export function drawTaperedCrescent(
   ctx.fill();
 }
 
+/**
+ * Draws a buttery-smooth tapered polygon ribbon from a circular ring buffer
+ * (zero GC allocations — uses module scratch buffers). Ideal for floating weapon trails & projectile wakes.
+ */
+export function drawTaperedRibbon(
+  ctx: CanvasRenderingContext2D,
+  trailX: Float32Array,
+  trailY: Float32Array,
+  head: number,
+  count: number,
+  capacity: number,
+  maxWidth: number,
+  outerColor: string,
+  coreColor: string,
+  alpha: number
+) {
+  if (count < 2) return;
+  const n = Math.min(count, SCRATCH_X.length);
+  const oldest = (head - n + capacity) % capacity;
+  for (let i = 0; i < n; i++) {
+    const idx = (oldest + i) % capacity;
+    SCRATCH_X[i] = trailX[idx];
+    SCRATCH_Y[i] = trailY[idx];
+  }
+  for (let i = 0; i < n; i++) {
+    const prev = Math.max(0, i - 1);
+    const next = Math.min(n - 1, i + 1);
+    const tx = SCRATCH_X[next] - SCRATCH_X[prev];
+    const ty = SCRATCH_Y[next] - SCRATCH_Y[prev];
+    const len = Math.hypot(tx, ty) || 1;
+    SCRATCH_NX[i] = -ty / len;
+    SCRATCH_NY[i] = tx / len;
+  }
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+
+  // Outer luminous energy silk body
+  ctx.globalAlpha = alpha * 0.65;
+  ctx.fillStyle = outerColor;
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    const frac = i / (n - 1);
+    const w = maxWidth * Math.pow(frac, 0.85);
+    if (i === 0) ctx.moveTo(SCRATCH_X[i] + SCRATCH_NX[i] * w, SCRATCH_Y[i] + SCRATCH_NY[i] * w);
+    else ctx.lineTo(SCRATCH_X[i] + SCRATCH_NX[i] * w, SCRATCH_Y[i] + SCRATCH_NY[i] * w);
+  }
+  for (let i = n - 1; i >= 0; i--) {
+    const frac = i / (n - 1);
+    const w = maxWidth * Math.pow(frac, 0.85);
+    ctx.lineTo(SCRATCH_X[i] - SCRATCH_NX[i] * w, SCRATCH_Y[i] - SCRATCH_NY[i] * w);
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  // Razor-bright inner core thread
+  ctx.globalAlpha = alpha * 0.92;
+  ctx.fillStyle = coreColor;
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    const frac = i / (n - 1);
+    const w = maxWidth * 0.36 * Math.pow(frac, 1.15);
+    if (i === 0) ctx.moveTo(SCRATCH_X[i] + SCRATCH_NX[i] * w, SCRATCH_Y[i] + SCRATCH_NY[i] * w);
+    else ctx.lineTo(SCRATCH_X[i] + SCRATCH_NX[i] * w, SCRATCH_Y[i] + SCRATCH_NY[i] * w);
+  }
+  for (let i = n - 1; i >= 0; i--) {
+    const frac = i / (n - 1);
+    const w = maxWidth * 0.36 * Math.pow(frac, 1.15);
+    ctx.lineTo(SCRATCH_X[i] - SCRATCH_NX[i] * w, SCRATCH_Y[i] - SCRATCH_NY[i] * w);
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.restore();
+}
+
+/**
+ * Draws a colossal Donghua Xianxia blood-moon eclipse & Bagua sword-array backdrop
+ * behind the hero during Ultimate ("Tsukuyomi Cleave").
+ */
+export function drawTsukuyomiEclipse(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  t: number
+) {
+  const easeOut = 1 - Math.pow(1 - t, 3);
+  const fade = Math.min(1, t * 2.4) * Math.min(1, (1 - t) * 5.0 + 0.2);
+  const r = radius * (0.72 + (1 - easeOut) * 0.38);
+
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  // Deep crimson eclipse wash
+  ctx.globalAlpha = fade * 0.36;
+  ctx.fillStyle = '#4c0519';
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 1.42, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Blazing corona rim (additive)
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = fade * 0.72;
+  ctx.strokeStyle = '#f43f5e';
+  ctx.lineWidth = Math.max(4, r * 0.09 * t);
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.62, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#fde047';
+  ctx.lineWidth = Math.max(2, r * 0.032 * t);
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.66, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Rotating Bagua trigram bars around outer ring
+  ctx.save();
+  ctx.rotate((1 - t) * 1.6);
+  ctx.strokeStyle = '#fde68a';
+  ctx.globalAlpha = fade * 0.82;
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    ctx.save();
+    ctx.rotate(a);
+    ctx.lineWidth = Math.max(2, r * 0.016);
+    for (let bar = 0; bar < 3; bar++) {
+      const y = -r * (0.82 + bar * 0.048);
+      const broken = ((i >> bar) & 1) === 1;
+      ctx.beginPath();
+      if (broken) {
+        ctx.moveTo(-r * 0.09, y);
+        ctx.lineTo(-r * 0.018, y);
+        ctx.moveTo(r * 0.018, y);
+        ctx.lineTo(r * 0.09, y);
+      } else {
+        ctx.moveTo(-r * 0.09, y);
+        ctx.lineTo(r * 0.09, y);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  ctx.restore();
+
+  // Obsidian eclipsed moon disc cutting out the center
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = fade * 0.82;
+  ctx.fillStyle = '#09060f';
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.59, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Sweeping counter-rotating golden-crimson sword array arcs
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = fade * 0.88;
+  for (let k = 0; k < 3; k++) {
+    const spin = (1 - t) * (k % 2 === 0 ? 4.2 : -3.4) + (k * Math.PI * 2) / 3;
+    drawTaperedCrescent(ctx, r * (0.72 + k * 0.14), spin, spin + Math.PI * 0.9, 12 * t + 3, 0.12, k === 1 ? '#fde047' : '#f43f5e', 16);
+    drawTaperedCrescent(ctx, r * (0.76 + k * 0.14), spin + 0.14, spin + Math.PI * 0.78, 4.5 * t + 1, -0.06, '#ffffff', 12);
+  }
+
+  // Radiant golden cross flare at eclipse peak
+  drawStarFlare(ctx, 0, 0, r * 0.65 * Math.pow(t, 0.6), '#fde047', (1 - t) * 1.1);
+  drawStarFlare(ctx, 0, 0, r * 0.38 * Math.pow(t, 0.5), '#ffffff', 0);
+
+  ctx.restore();
+}
+
 /** Draws a crisp 4-point anime diamond star glint flare */
 export function drawStarFlare(
   ctx: CanvasRenderingContext2D,
@@ -564,9 +733,30 @@ export function drawCelestialRibbons(
       SCRATCH_Y[s] = startY + lift + driftY * t + Math.cos(time * 3.1 - t * 3.8 + side) * (4 + t * 8);
     }
 
+    // Outer soft aura silk wash
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = primaryColor;
+    ctx.globalAlpha = 0.18 + rank * 0.03 + (attacking ? 0.14 : 0);
+    ctx.beginPath();
+    for (let s = 0; s <= segs; s++) {
+      const t = s / segs;
+      const w = baseW * 1.48 * Math.sin(Math.min(1, t * 1.15) * Math.PI * 0.95 + 0.12) * (1 - t * 0.62);
+      if (s === 0) ctx.moveTo(SCRATCH_X[s], SCRATCH_Y[s] - w);
+      else ctx.lineTo(SCRATCH_X[s], SCRATCH_Y[s] - w);
+    }
+    for (let s = segs; s >= 0; s--) {
+      const t = s / segs;
+      const w = baseW * 1.48 * Math.sin(Math.min(1, t * 1.15) * Math.PI * 0.95 + 0.12) * (1 - t * 0.62);
+      ctx.lineTo(SCRATCH_X[s], SCRATCH_Y[s] + w);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
     // Tapered silk ribbon polygon
     ctx.fillStyle = primaryColor;
-    ctx.globalAlpha = 0.36 + rank * 0.05 + (attacking ? 0.14 : 0);
+    ctx.globalAlpha = 0.44 + rank * 0.05 + (attacking ? 0.16 : 0);
     ctx.beginPath();
     for (let s = 0; s <= segs; s++) {
       const t = s / segs;
@@ -582,9 +772,26 @@ export function drawCelestialRibbons(
     ctx.closePath();
     ctx.fill();
 
-    // Inner bright silk core thread
+    // Antique-gold Xianxia hem border on top edge for higher rarity ribbons
+    if (rank >= 2) {
+      ctx.strokeStyle = rank >= 4 ? '#fde047' : '#f3d18d';
+      ctx.globalAlpha = 0.52 + rank * 0.05;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      for (let s = 0; s <= segs; s++) {
+        const t = s / segs;
+        const w = baseW * Math.sin(Math.min(1, t * 1.15) * Math.PI * 0.95 + 0.12) * (1 - t * 0.65);
+        if (s === 0) ctx.moveTo(SCRATCH_X[s], SCRATCH_Y[s] - w);
+        else ctx.lineTo(SCRATCH_X[s], SCRATCH_Y[s] - w);
+      }
+      ctx.stroke();
+    }
+
+    // Inner bright silk core thread (additive shimmer)
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
     ctx.strokeStyle = secondaryColor;
-    ctx.globalAlpha = 0.72 + rank * 0.04;
+    ctx.globalAlpha = 0.78 + rank * 0.04;
     ctx.lineWidth = 1.8;
     ctx.beginPath();
     for (let s = 0; s <= segs; s++) {
@@ -594,7 +801,8 @@ export function drawCelestialRibbons(
     ctx.stroke();
 
     // Glowing tip spark diamond
-    drawStarFlare(ctx, SCRATCH_X[segs], SCRATCH_Y[segs], attacking ? 5.5 : 3.5, '#ffffff', time * 3);
+    drawStarFlare(ctx, SCRATCH_X[segs], SCRATCH_Y[segs], attacking ? 7 : 4.5, '#fef9c3', time * 3.4);
+    ctx.restore();
   }
   ctx.restore();
 }
@@ -608,17 +816,31 @@ export function drawRisingAuraWisps(
   accent: string,
   rank: number
 ) {
-  const strands = Math.min(4, 1 + Math.floor((rank + 1) / 2));
+  const strands = Math.min(5, 2 + Math.floor((rank + 1) / 2));
   ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
   for (let i = 0; i < strands; i++) {
     const phase = (time * 0.85 + i / strands) % 1;
-    const h = phase * (46 + rank * 9);
-    const a = time * 4.2 + (i / strands) * Math.PI * 2 + phase * 3.8;
-    const r = (24 + rank * 4) * (1 - phase * 0.45);
+    const h = phase * (48 + rank * 10);
+    const a = time * 4.2 + (i / strands) * Math.PI * 2 + phase * 3.9;
+    const r = (24 + rank * 4.2) * (1 - phase * 0.42);
     const x = px + Math.cos(a) * r;
     const y = py + 2 - h;
-    ctx.globalAlpha = Math.sin(phase * Math.PI) * (0.34 + rank * 0.08);
-    drawStarFlare(ctx, x, y, 2.5 + (1 - phase) * (2 + rank * 0.5), i % 2 === 0 ? color : accent, phase * 4);
+    // Trailing helical comet tail
+    const pa = a - 0.55;
+    const pr = r * 1.08;
+    const tx = px + Math.cos(pa) * pr;
+    const ty = y + 10;
+    const alpha = Math.sin(phase * Math.PI) * (0.42 + rank * 0.08);
+    ctx.globalAlpha = alpha * 0.65;
+    ctx.strokeStyle = i % 2 === 0 ? color : accent;
+    ctx.lineWidth = Math.max(1.2, (1 - phase) * (2.6 + rank * 0.45));
+    ctx.beginPath();
+    ctx.moveTo(tx, ty);
+    ctx.lineTo(x, y);
+    ctx.stroke();
+    ctx.globalAlpha = alpha;
+    drawStarFlare(ctx, x, y, 2.8 + (1 - phase) * (2.6 + rank * 0.55), i % 2 === 0 ? color : '#fef9c3', phase * 4.2);
   }
   ctx.restore();
 }
@@ -1316,7 +1538,7 @@ export function drawSakugaEffect(
   ctx.restore();
 }
 
-// High-contrast anime IMPACT FRAME overlay
+// High-contrast Donghua ink-and-gold IMPACT FRAME overlay
 export function renderImpactFrame(
   ctx: CanvasRenderingContext2D,
   viewW: number,
@@ -1327,17 +1549,19 @@ export function renderImpactFrame(
   progress: number
 ) {
   ctx.save();
-  ctx.fillStyle = progress > 0.5 ? '#06070c' : '#fffdf5';
-  ctx.globalAlpha = 0.52;
+  const isDark = progress > 0.5;
+  ctx.fillStyle = isDark ? '#06070c' : '#fffdf5';
+  ctx.globalAlpha = 0.48;
   ctx.fillRect(0, 0, viewW, viewH);
 
-  ctx.fillStyle = progress > 0.5 ? accent : '#090b12';
-  ctx.globalAlpha = 0.78;
+  // Sumi-e tapered radial speed-wedges
+  ctx.fillStyle = isDark ? accent : '#090b12';
+  ctx.globalAlpha = 0.76;
   const maxR = Math.hypot(viewW, viewH);
-  for (let i = 0; i < 14; i++) {
-    const a = (i / 14) * Math.PI * 2 + progress * 1.3;
-    const spread = 0.028 + (i % 3) * 0.014;
-    const innerR = 45 + (i % 4) * 28;
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2 + progress * 1.15;
+    const spread = 0.022 + (i % 3) * 0.013;
+    const innerR = 46 + (i % 4) * 26;
     ctx.beginPath();
     ctx.moveTo(screenX + Math.cos(a) * innerR, screenY + Math.sin(a) * innerR);
     ctx.lineTo(screenX + Math.cos(a - spread) * maxR, screenY + Math.sin(a - spread) * maxR);
@@ -1345,6 +1569,16 @@ export function renderImpactFrame(
     ctx.closePath();
     ctx.fill();
   }
+
+  // Luminous golden shockwave ring & crisp core flare at strike center
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = 0.85 * Math.sin(progress * Math.PI);
+  ctx.strokeStyle = isDark ? '#fde047' : accent;
+  ctx.lineWidth = 4.5;
+  ctx.beginPath();
+  ctx.arc(screenX, screenY, 44 + (1 - progress) * 140, 0, Math.PI * 2);
+  ctx.stroke();
+  drawStarFlare(ctx, screenX, screenY, 38 + (1 - progress) * 44, '#ffffff', progress * 1.5);
   ctx.restore();
 }
 
@@ -2421,14 +2655,20 @@ export function drawWeaponFamilyGroundAura(
   ctx.translate(px, py);
   ctx.scale(1, 0.46);
 
-  // Soft base glow fill
-  ctx.globalAlpha = 0.11 + rank * 0.025 + (attacking ? 0.08 : 0);
+  // Soft additive luminous base glow wash (Donghua Xianxia energy halo)
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = 0.16 + rank * 0.032 + (attacking ? 0.12 : 0);
   ctx.fillStyle = primary;
   ctx.beginPath();
-  ctx.arc(0, 0, radius * 0.92, 0, Math.PI * 2);
+  ctx.arc(0, 0, radius * 0.96, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 0.12 + rank * 0.02;
+  ctx.fillStyle = '#fef9c3';
+  ctx.beginPath();
+  ctx.arc(0, 0, radius * 0.58, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.globalAlpha = 0.48 + rank * 0.08;
+  ctx.globalAlpha = 0.62 + rank * 0.07;
   if (family === 'katana') {
     // Sweeping razor wind-sheath crescent arcs
     ctx.rotate(rot);
@@ -2596,4 +2836,462 @@ export function drawBuildBackAura(
   }
   ctx.restore();
 }
+
+// ==================== NEW ANIME SKILL & ULTIMATE VFX ====================
+
+/** Jujutsu Kaisen-inspired Black Flash (Kokusen): violent jagged black-crimson lightning & spatial crack */
+export function drawBlackFlashStrike(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angle: number,
+  radius: number,
+  t: number,
+  primary: string,
+  accent: string
+) {
+  const inv = 1 - t;
+  const r = Math.max(24, radius * (0.55 + inv * 0.6));
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.globalAlpha = Math.pow(t, 0.48);
+
+  // Dark distortion shock core
+  ctx.fillStyle = '#09090b';
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.52 * t + 6, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Jagged black-crimson Kokusen lightning arcs radiating outward
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + inv * 0.9;
+    const len = r * (0.85 + (i % 2) * 0.35);
+    const midR = len * 0.48;
+    const jitter = (i % 2 === 0 ? 1 : -1) * (10 + inv * 12);
+    ctx.strokeStyle = i % 2 === 0 ? '#09090b' : primary;
+    ctx.lineWidth = Math.max(2, (8 - i % 2 * 2) * t);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(Math.cos(a) * midR - Math.sin(a) * jitter, Math.sin(a) * midR + Math.cos(a) * jitter);
+    ctx.lineTo(Math.cos(a) * len, Math.sin(a) * len);
+    ctx.stroke();
+
+    ctx.strokeStyle = i % 2 === 0 ? primary : accent;
+    ctx.lineWidth = Math.max(1.2, 2.8 * t);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(Math.cos(a) * midR - Math.sin(a) * jitter, Math.sin(a) * midR + Math.cos(a) * jitter);
+    ctx.lineTo(Math.cos(a) * len * 0.94, Math.sin(a) * len * 0.94);
+    ctx.stroke();
+  }
+
+  // Crimson ring & white impact spark core
+  ctx.strokeStyle = primary;
+  ctx.lineWidth = Math.max(1.5, 5 * t);
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.68, 0, Math.PI * 2);
+  ctx.stroke();
+  drawStarFlare(ctx, 0, 0, r * 0.42 * t + 6, '#ffffff', inv * 2.5);
+  ctx.restore();
+}
+
+/** Demon Slayer-inspired undulating Eastern Dragon ribbon wave (Water or Hinokami Flame) */
+export function drawWaterDragonWave(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angle: number,
+  radius: number,
+  t: number,
+  time: number,
+  primary: string,
+  secondary: string,
+  accent: string
+) {
+  const s = Math.max(22, radius * 0.72);
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.globalAlpha = Math.min(1, t * 1.4);
+
+  // Flowing undulating serpent body behind head
+  const drawBody = (offsetY: number, width: number, color: string) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (let i = 0; i <= 6; i++) {
+      const u = i / 6;
+      const bx = s * 0.55 - u * s * 2.55;
+      const by = offsetY + Math.sin(u * Math.PI * 2.3 - time * 14) * s * (0.28 + u * 0.14);
+      if (i === 0) ctx.moveTo(bx, by);
+      else ctx.lineTo(bx, by);
+    }
+    ctx.stroke();
+  };
+
+  drawBody(2, s * 0.74, secondary);
+  drawBody(0, s * 0.48, primary);
+  drawBody(-2, s * 0.2, accent);
+
+  // Stylized dragon head silhouette with horns & bright eye
+  ctx.fillStyle = secondary;
+  ctx.beginPath();
+  ctx.moveTo(s * 0.92, 0);
+  ctx.lineTo(s * 0.24, -s * 0.38);
+  ctx.lineTo(s * 0.02, -s * 0.22);
+  ctx.lineTo(-s * 0.16, -s * 0.48);
+  ctx.lineTo(s * 0.12, 0);
+  ctx.lineTo(-s * 0.16, s * 0.48);
+  ctx.lineTo(s * 0.02, s * 0.22);
+  ctx.lineTo(s * 0.24, s * 0.38);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.moveTo(s * 0.85, 0);
+  ctx.lineTo(s * 0.28, -s * 0.2);
+  ctx.lineTo(s * 0.18, 0);
+  ctx.lineTo(s * 0.28, s * 0.2);
+  ctx.closePath();
+  ctx.fill();
+
+  // Sparkling eye & foam whiskers
+  drawStarFlare(ctx, s * 0.42, -s * 0.09, s * 0.22, '#ffffff', time * 6);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(s * 0.56, -s * 0.12);
+  ctx.quadraticCurveTo(s * 0.2, -s * 0.62, -s * 0.36, -s * 0.42);
+  ctx.moveTo(s * 0.56, s * 0.12);
+  ctx.quadraticCurveTo(s * 0.2, s * 0.62, -s * 0.36, s * 0.42);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** Naruto-inspired spinning 4-blade Rasen-Shuriken chakra vortex orb */
+export function drawRasenShurikenOrb(
+  ctx: CanvasRenderingContext2D,
+  radius: number,
+  time: number,
+  primary: string,
+  secondary: string,
+  accent: string
+) {
+  const s = Math.max(16, radius * 0.72);
+  ctx.save();
+  ctx.rotate(time * 18);
+
+  // Outer swirling wind ring
+  ctx.globalAlpha = 0.55;
+  ctx.strokeStyle = primary;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(0, 0, s * 1.15, 0, Math.PI * 1.45);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(0, 0, s * 0.94, Math.PI, Math.PI * 2.5);
+  ctx.stroke();
+
+  // 4 sweeping shuriken chakra blades
+  ctx.globalAlpha = 0.95;
+  for (let i = 0; i < 4; i++) {
+    ctx.rotate(Math.PI * 0.5);
+    ctx.fillStyle = secondary;
+    ctx.beginPath();
+    ctx.moveTo(0, -s * 0.24);
+    ctx.quadraticCurveTo(s * 0.75, -s * 0.7, s * 1.32, -s * 0.1);
+    ctx.quadraticCurveTo(s * 0.68, s * 0.18, 0, s * 0.22);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.moveTo(s * 0.1, -s * 0.1);
+    ctx.quadraticCurveTo(s * 0.62, -s * 0.34, s * 1.1, -s * 0.08);
+    ctx.quadraticCurveTo(s * 0.58, s * 0.04, s * 0.1, s * 0.08);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Intense Rasengan core
+  ctx.fillStyle = primary;
+  ctx.beginPath();
+  ctx.arc(0, 0, s * 0.44, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(0, 0, s * 0.24, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+/** DMC / Iaijutsu-inspired dimensional shatter slash grid */
+export function drawJudgmentCutGrid(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  t: number,
+  primary: string,
+  secondary: string,
+  accent: string
+) {
+  const inv = 1 - t;
+  const r = Math.max(28, radius * (0.72 + inv * 0.34));
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.globalAlpha = Math.pow(t, 0.52);
+
+  // Darkened glass sphere silhouette
+  ctx.fillStyle = secondary;
+  ctx.globalAlpha = Math.pow(t, 0.7) * 0.42;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.86, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.globalAlpha = Math.pow(t, 0.48);
+  // Crisp crisscrossing dimensional slice ribbons
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI + inv * 0.18;
+    const len = r * (0.95 + (i % 2) * 0.25);
+    const w = Math.max(1.2, (i % 2 === 0 ? 5.2 : 3.2) * t);
+    ctx.save();
+    ctx.rotate(a);
+    ctx.fillStyle = primary;
+    ctx.beginPath();
+    ctx.moveTo(-len, 0);
+    ctx.lineTo(0, -w);
+    ctx.lineTo(len, 0);
+    ctx.lineTo(0, w);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.moveTo(-len * 0.88, 0);
+    ctx.lineTo(0, -w * 0.42);
+    ctx.lineTo(len * 0.88, 0);
+    ctx.lineTo(0, w * 0.42);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = Math.max(1.2, 2.6 * t);
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.88, 0, Math.PI * 2);
+  ctx.stroke();
+  drawStarFlare(ctx, 0, 0, r * 0.26 * t + 4, '#ffffff', inv * 1.4);
+  ctx.restore();
+}
+
+/** Jujutsu Kaisen-inspired Malevolent Shrine dark-crimson Domain backdrop */
+export function drawMalevolentShrineDomain(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  t: number
+) {
+  const inv = 1 - t;
+  const r = Math.max(140, radius * (0.55 + Math.min(1, inv * 2.8) * 0.55));
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.globalAlpha = Math.pow(t, 0.55) * 0.46;
+
+  // Blood-black domain aura circle
+  ctx.fillStyle = '#140407';
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.globalAlpha = Math.pow(t, 0.48);
+  ctx.strokeStyle = '#dc2626';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.96, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Ornate cursed shrine Torii silhouette behind player
+  ctx.fillStyle = '#09090b';
+  ctx.strokeStyle = '#ef4444';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.rect(-72, -110, 144, 16);
+  ctx.rect(-56, -86, 112, 11);
+  ctx.rect(-44, -96, 14, 108);
+  ctx.rect(30, -96, 14, 108);
+  ctx.fill();
+  ctx.stroke();
+
+  // Dramatic shrine roofline peak
+  ctx.fillStyle = '#450a0a';
+  ctx.beginPath();
+  ctx.moveTo(-98, -108);
+  ctx.lineTo(0, -148);
+  ctx.lineTo(98, -108);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Radial dismantle ring ticks
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2 + inv * 0.6;
+    ctx.strokeStyle = i % 2 === 0 ? '#ef4444' : '#fca5a5';
+    ctx.lineWidth = 2.4 * t;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * r * 0.72, Math.sin(a) * r * 0.72);
+    ctx.lineTo(Math.cos(a) * r * 0.98, Math.sin(a) * r * 0.98);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** Jujutsu Kaisen-inspired Hollow Purple colossal erasure orb projectile */
+export function drawHollowPurpleCore(
+  ctx: CanvasRenderingContext2D,
+  radius: number,
+  time: number
+) {
+  const r = Math.max(30, radius);
+  ctx.save();
+  // Swirling red + blue convergence ribbons
+  ctx.globalAlpha = 0.78;
+  ctx.strokeStyle = '#ef4444';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 1.24, time * 8, time * 8 + Math.PI * 1.1);
+  ctx.stroke();
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 1.24, time * 8 + Math.PI, time * 8 + Math.PI * 2.1);
+  ctx.stroke();
+
+  // Intense violet void halo & jagged sparks
+  ctx.globalAlpha = 0.38;
+  ctx.fillStyle = '#9333ea';
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 1.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.globalAlpha = 0.96;
+  ctx.fillStyle = '#4c1d95';
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#e879f9';
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.72, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.42, 0, Math.PI * 2);
+  ctx.fill();
+  drawStarFlare(ctx, 0, 0, r * 1.08, '#f5d0fe', time * 6);
+  ctx.restore();
+}
+
+/** Fate-inspired colossal Excalibur golden holy beam */
+export function drawExcaliburBeam(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angle: number,
+  length: number,
+  width: number,
+  t: number
+) {
+  const inv = 1 - t;
+  const w = Math.max(12, width * (0.65 + Math.sin(inv * Math.PI) * 0.75));
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.globalAlpha = Math.pow(t, 0.45);
+
+  // Outer golden aura wash
+  ctx.fillStyle = '#f59e0b';
+  ctx.globalAlpha = Math.pow(t, 0.5) * 0.5;
+  ctx.beginPath();
+  ctx.rect(0, -w * 1.4, length, w * 2.8);
+  ctx.fill();
+
+  // Mid radiant gold blade column
+  ctx.globalAlpha = Math.pow(t, 0.4);
+  ctx.fillStyle = '#fde047';
+  ctx.beginPath();
+  ctx.rect(0, -w * 0.86, length, w * 1.72);
+  ctx.fill();
+
+  // Blinding white core beam
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.rect(0, -w * 0.42, length, w * 0.84);
+  ctx.fill();
+
+  // 3 radiant cross-ring halos pulsing down the beam
+  for (let i = 0; i < 3; i++) {
+    const px = length * ((i * 0.32 + inv * 0.7) % 0.95);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = Math.max(2, 5 * t);
+    ctx.beginPath();
+    ctx.ellipse(px, 0, w * 0.32, w * 1.55, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  drawStarFlare(ctx, 14, 0, w * 1.8, '#ffffff', inv * 2);
+  ctx.restore();
+}
+
+/** Bleach-inspired Senbonzakura / Hyorinmaru Frost-Blossom Bankai Cyclone */
+export function drawBankaiBlossomStorm(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  t: number
+) {
+  const inv = 1 - t;
+  const r = Math.max(80, radius * (0.38 + inv * 0.78));
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.globalAlpha = Math.pow(t, 0.52) * 0.25;
+  ctx.fillStyle = '#bae6fd';
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.globalAlpha = Math.pow(t, 0.48);
+  ctx.strokeStyle = '#7dd3fc';
+  ctx.lineWidth = Math.max(2, 5 * t);
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.94, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#fda4af';
+  ctx.lineWidth = Math.max(1.5, 3.2 * t);
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.68, inv * 3, inv * 3 + Math.PI * 1.5);
+  ctx.stroke();
+
+  // Orbiting ice crystals & sakura petals
+  for (let i = 0; i < 16; i++) {
+    const a = inv * 5.2 + (i / 16) * Math.PI * 2;
+    const pr = r * (0.55 + (i % 3) * 0.18);
+    drawSakuraPetal(
+      ctx,
+      Math.cos(a) * pr,
+      Math.sin(a) * pr,
+      10 * t + 3,
+      a + 1.2,
+      i % 2 === 0 ? '#fff1f2' : '#bae6fd',
+      i % 2 === 0 ? '#f43f5e' : '#0284c7'
+    );
+  }
+  drawStarFlare(ctx, 0, 0, r * 0.24 * t + 6, '#ffffff', inv * 2.2);
+  ctx.restore();
+}
+
 

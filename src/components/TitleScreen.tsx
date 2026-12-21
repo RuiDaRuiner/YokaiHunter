@@ -1,16 +1,20 @@
 import { RefreshCw } from 'lucide-react';
-import { CHARACTERS, STAGES, WEATHER_LABELS } from '../game/catalog';
-import type { CharacterId } from '../game/types';
+import { CHARACTERS, STAGES, ULTIMATES, WEATHER_LABELS } from '../game/catalog';
+import type { CharacterId, UltimateId } from '../game/types';
 
 interface TitleScreenProps {
   bestScore: number;
+  bestTimeSec?: number;
+  bestStage?: number;
   discoveredGhosts: number;
   defeatedBosses: number;
   selectedCharacter: CharacterId;
   selectedStage: number;
+  selectedUltimate: UltimateId;
   clearedStages: Record<number, number>;
   onSelectCharacter: (id: CharacterId) => void;
   onSelectStage: (stageId: number) => void;
+  onSelectUltimate: (ultId: UltimateId) => void;
   onRandomizeWorld: () => void;
   onStart: () => void;
   onOpenArmory: () => void;
@@ -19,11 +23,15 @@ interface TitleScreenProps {
 
 export function TitleScreen({
   bestScore,
+  bestTimeSec = 0,
+  bestStage = 1,
   discoveredGhosts,
   defeatedBosses,
   selectedStage,
+  selectedUltimate,
   clearedStages,
   onSelectStage,
+  onSelectUltimate,
   onRandomizeWorld,
   onStart,
   onOpenArmory,
@@ -33,7 +41,13 @@ export function TitleScreen({
   const clearedCount = Object.keys(clearedStages).length;
 
   return (
-    <div className="fixed inset-0 z-20 flex flex-col justify-between p-4 sm:p-7 md:p-9 pointer-events-none overflow-y-auto game-scroll">
+    <div
+      className="fixed inset-0 z-20 flex flex-col justify-between p-4 sm:p-7 md:p-9 pointer-events-none overflow-y-auto game-scroll"
+      style={{
+        paddingTop: 'max(16px, env(safe-area-inset-top))',
+        paddingBottom: 'max(16px, env(safe-area-inset-bottom))',
+      }}
+    >
       {/* Subtle scrim so live procedural world tour breathes behind selection */}
       <div
         className="fixed inset-0 pointer-events-none"
@@ -45,6 +59,12 @@ export function TitleScreen({
 
       {/* Top quiet stats row */}
       <div className="relative flex flex-wrap items-center justify-end gap-4 sm:gap-6 text-[11px] sm:text-xs text-[#dfd5c2]/90 font-mono-num hud-text-shadow">
+        {bestTimeSec > 0 && (
+          <span className="text-[#7dd3fc]">
+            WAKTU {Math.floor(bestTimeSec / 60)}:{(Math.floor(bestTimeSec) % 60).toString().padStart(2, '0')}
+          </span>
+        )}
+        {bestStage > 1 && <span className="text-[#c084fc]">REKOR STAGE {bestStage}</span>}
         {bestScore > 0 && <span>TERBAIK {bestScore.toLocaleString('id-ID')}</span>}
         <span>YOKAI {discoveredGhosts}/80</span>
         <span>BOS {defeatedBosses}/20</span>
@@ -52,12 +72,12 @@ export function TitleScreen({
       </div>
 
       {/* Main Content: Lockup + CTA + Akari Hero & Stage Picker */}
-      <div className="relative my-auto grid grid-cols-1 xl:grid-cols-[minmax(360px,500px)_1fr] gap-6 items-end pointer-events-auto">
+      <div className="relative my-auto grid grid-cols-1 xl:grid-cols-[minmax(320px,500px)_1fr] gap-5 sm:gap-6 items-end pointer-events-auto">
         {/* Left: Emblem & Primary Actions */}
-        <div className="flex flex-col items-start gap-5">
+        <div className="flex flex-col items-start gap-4 sm:gap-5">
           <svg
             viewBox="0 0 580 148"
-            className="w-full max-w-[460px] h-auto"
+            className="w-full max-w-[320px] sm:max-w-[460px] h-auto"
             role="img"
             aria-label="Yokai Hunter: Crimson Moon"
           >
@@ -121,7 +141,7 @@ export function TitleScreen({
               onClick={onOpenArmory}
               className="px-4 py-3 text-xs sm:text-sm font-semibold text-[#f3efe6] bg-[#161a26]/95 hover:bg-[#22283a] border border-[#d4a65a]/55 cursor-pointer whitespace-nowrap transition-colors"
             >
-              Senjata (30)
+              Senjata (36)
             </button>
             <button
               type="button"
@@ -172,6 +192,49 @@ export function TitleScreen({
               <div className="text-[10px] font-mono-num text-[#fda4af] mt-1.5">
                 {akari.signatureLabel} · DMG×{akari.damageMult.toFixed(2)} · AREA×{akari.areaMult.toFixed(2)}
               </div>
+            </div>
+          </div>
+
+          {/* Selectable Anime Ultimates */}
+          <div>
+            <div className="text-[10px] font-bold uppercase tracking-widest text-[#fde047] mb-1.5 hud-text-shadow">
+              Pilih Jurus Ultimate [Q] · Ganti di Arena [U]
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5">
+              {ULTIMATES.map((u) => {
+                const active = selectedUltimate === u.id;
+                return (
+                  <button
+                    key={u.id}
+                    type="button"
+                    onClick={() => onSelectUltimate(u.id)}
+                    className={`text-left px-2.5 py-2 border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#221628]/95 border-[#fde047]'
+                        : 'bg-[#0d1018]/86 border-white/15 hover:border-[#d4a65a]/65'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span
+                        className="text-[9px] font-mono-num font-bold tracking-wider truncate"
+                        style={{ color: u.primaryColor }}
+                      >
+                        {u.shortLabel}
+                      </span>
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: u.primaryColor }}
+                      />
+                    </div>
+                    <div className="font-display text-[10px] font-bold text-[#f7f2e8] truncate mt-0.5">
+                      {u.name}
+                    </div>
+                    <div className="text-[9px] text-[#94a3b8] truncate">
+                      {u.inspiration}
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -226,9 +289,10 @@ export function TitleScreen({
       </div>
 
       {/* Bottom control hint line */}
-      <div className="relative flex flex-wrap items-center justify-between gap-3 text-[11px] text-[#dfd5c2]/80 hud-text-shadow pt-3">
-        <span>WASD Gerak · Auto-Attack [R] · Space Dash · Q Ultimate · 1-5 Senjata · G Panggil Bos · Tab Upgrade</span>
-        <span>Akari · 12 Skill Evolusi · 7 Biome · 80 Yokai · 20 Bos · 30 Senjata</span>
+      <div className="relative flex flex-wrap items-center justify-between gap-2 sm:gap-3 text-[10px] sm:text-[11px] text-[#dfd5c2]/80 hud-text-shadow pt-3">
+        <span className="hidden sm:inline">WASD Gerak · Auto-Attack [R] · Space Dash · Q Ulti · U Ganti Ulti · C Kutuk · 1-5 Senjata · G Bos</span>
+        <span className="sm:hidden">Joystick Kiri Gerak · Auto-Attack Aktif · Tombol Kanan Dash &amp; Ult</span>
+        <span>Endless · 5 Ulti Anime · 18 Skill Evolusi · 36 Senjata · 80 Yokai · 20 Bos</span>
       </div>
     </div>
   );

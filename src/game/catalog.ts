@@ -12,6 +12,8 @@ import type {
   LevelUpgradeDef,
   MetaUpgradeDef,
   StageDef,
+  UltimateDef,
+  UltimateId,
   WeaponDef,
   WeaponEffect,
   WeaponFamily,
@@ -45,6 +47,69 @@ export const CHARACTERS: CharacterDef[] = [
 
 export function getCharacterById(id: CharacterId): CharacterDef {
   return CHARACTERS.find((c) => c.id === id) ?? CHARACTERS[0];
+}
+
+// ==================== 5 SELECTABLE ANIME ULTIMATES ====================
+export const ULTIMATES: UltimateDef[] = [
+  {
+    id: 'tsukuyomi_cleave',
+    name: 'Tsukuyomi Cleave',
+    subtitle: 'Tebasan Bulan Merah',
+    inspiration: 'Bleach / Donghua',
+    shortLabel: 'TSUKUYOMI',
+    primaryColor: '#e11d48',
+    secondaryColor: '#fde047',
+    accentColor: '#fda4af',
+    description: 'Gerhana bulan merah raksasa dengan mandala langit & 8 tebasan sabit melingkar yang melontarkan semua musuh.',
+  },
+  {
+    id: 'malevolent_shrine',
+    name: 'Kuil Tebasan Iblis',
+    subtitle: 'Domain: Fukuma Mizushi',
+    inspiration: 'Jujutsu Kaisen',
+    shortLabel: 'SHRINE',
+    primaryColor: '#dc2626',
+    secondaryColor: '#09090b',
+    accentColor: '#fca5a5',
+    description: 'Membuka domain kuil berdarah raksasa yang mencincang seluruh yokai di arena selama 4 gelombang tebasan cepat.',
+  },
+  {
+    id: 'infinite_void_purple',
+    name: 'Hollow Purple',
+    subtitle: 'Teknik Imajiner: Ungu',
+    inspiration: 'Jujutsu Kaisen',
+    shortLabel: 'PURPLE',
+    primaryColor: '#9333ea',
+    secondaryColor: '#ef4444',
+    accentColor: '#38bdf8',
+    description: 'Memadukan energi merah & biru lalu menembakkan bola gravitasi ungu raksasa yang menyedot & melenyapkan satu jalur.',
+  },
+  {
+    id: 'excalibur_starfall',
+    name: 'Excalibur: Gerbang Emas',
+    subtitle: 'Pedang Cahaya & Hujan Bilah',
+    inspiration: 'Fate Series',
+    shortLabel: 'EXCALIBUR',
+    primaryColor: '#fde047',
+    secondaryColor: '#f59e0b',
+    accentColor: '#ffffff',
+    description: 'Menembakkan pilar cahaya suci Excalibur super lebar sekaligus membuka 12 portal emas penghujan pedang pelacak.',
+  },
+  {
+    id: 'shinra_bankai',
+    name: 'Senbonzakura: Badai Es',
+    subtitle: 'Bankai Sakura & Glasier',
+    inspiration: 'Bleach',
+    shortLabel: 'BANKAI',
+    primaryColor: '#7dd3fc',
+    secondaryColor: '#fb7185',
+    accentColor: '#fff1f2',
+    description: 'Membekukan seluruh yokai sekitar, memanggil badai 20 bilah sakura-es pelacak, dan memulihkan 20% Max HP.',
+  },
+];
+
+export function getUltimateById(id: UltimateId | string | undefined): UltimateDef {
+  return ULTIMATES.find((u) => u.id === id) ?? ULTIMATES[0];
 }
 
 // ==================== 5 ESCALATING STAGES (VAMPIRE SURVIVORS STYLE) ====================
@@ -240,7 +305,7 @@ export function getStageById(id: number): StageDef {
   };
 }
 
-// ==================== 12 ANIME-INSPIRED AUTO-CAST SKILLS (VAMPIRE SURVIVORS) ====================
+// ==================== 18 ANIME-INSPIRED AUTO-CAST SKILLS (VAMPIRE SURVIVORS) ====================
 export const ACTIVE_SKILLS: ActiveSkillDef[] = [
   {
     id: 'sk_kagune',
@@ -469,6 +534,120 @@ export const ACTIVE_SKILLS: ActiveSkillDef[] = [
     effect: 'freeze',
     description: 'Tombak es panjang menembus barisan musuh dan memperlambat langkah mereka.',
     evolvedDescription: 'Barrage 6 tombak glasier raksasa menembus & membekukan seluruh barisan!',
+  },
+  {
+    id: 'sk_black_flash',
+    name: 'Kilatan Hitam',
+    evolvedName: 'Kokusen: Kiamat Merah',
+    category: 'ghoul',
+    inspiration: 'Jujutsu Kaisen',
+    pattern: 'black_flash_dash',
+    baseDamage: 56,
+    baseCooldown: 1.55,
+    baseArea: 220,
+    baseCount: 2,
+    maxLevel: 6,
+    color: '#ef4444',
+    secondaryColor: '#09090b',
+    accentColor: '#fda4af',
+    effect: 'lightning',
+    description: 'Pukulan distorsi hitam-merah menyambar musuh terdekat dengan crit & petir berantai.',
+    evolvedDescription: 'Rangkaian 6 Kilatan Hitam raksasa meledakkan ruang dengan critical beruntun!',
+  },
+  {
+    id: 'sk_water_dragon',
+    name: 'Naga Air Suci',
+    evolvedName: 'Seiryu: Amuk Samudra',
+    category: 'sword',
+    inspiration: 'Demon Slayer',
+    pattern: 'water_dragon',
+    baseDamage: 40,
+    baseCooldown: 1.5,
+    baseArea: 140,
+    baseCount: 1,
+    maxLevel: 6,
+    color: '#38bdf8',
+    secondaryColor: '#0369a1',
+    accentColor: '#e0f2fe',
+    effect: 'freeze',
+    description: 'Gelombang naga air bergelombang menerjang & membekukan barisan yokai di depan.',
+    evolvedDescription: 'Tiga naga air raksasa menggulung medan tempur seperti badai samudra!',
+  },
+  {
+    id: 'sk_rasen_shuriken',
+    name: 'Rasen-Cakra Badai',
+    evolvedName: 'Gudoudama: Bola Bintang',
+    category: 'mage',
+    inspiration: 'Naruto',
+    pattern: 'rasen_spiral',
+    baseDamage: 44,
+    baseCooldown: 1.9,
+    baseArea: 135,
+    baseCount: 1,
+    maxLevel: 6,
+    color: '#67e8f9',
+    secondaryColor: '#0284c7',
+    accentColor: '#ffffff',
+    effect: 'vortex',
+    description: 'Melempar bola cakra angin berputar yang menyedot yokai lalu meledak kencang.',
+    evolvedDescription: 'Tiga Rasen-Cakra super besar menyedot & menghancurkan seluruh gerombolan!',
+  },
+  {
+    id: 'sk_judgment_cut',
+    name: 'Tebasan Dimensi',
+    evolvedName: 'Judgment Cut End',
+    category: 'sword',
+    inspiration: 'DMC / Anime Iai',
+    pattern: 'time_slash',
+    baseDamage: 46,
+    baseCooldown: 1.75,
+    baseArea: 230,
+    baseCount: 3,
+    maxLevel: 6,
+    color: '#a5b4fc',
+    secondaryColor: '#1e1b4b',
+    accentColor: '#e0f2fe',
+    effect: 'pierce',
+    description: 'Membekukan sekejap musuh dalam jaring ruang lalu mengiris mereka serentak.',
+    evolvedDescription: 'Retakan dimensi raksasa mengiris seluruh musuh di sekitar layar sekaligus!',
+  },
+  {
+    id: 'sk_hinokami_blood',
+    name: 'Naga Bara Hinokami',
+    evolvedName: 'Kagura Dewa Surya',
+    category: 'ghoul',
+    inspiration: 'Demon Slayer / Blood Art',
+    pattern: 'water_dragon',
+    baseDamage: 48,
+    baseCooldown: 1.62,
+    baseArea: 150,
+    baseCount: 1,
+    maxLevel: 6,
+    color: '#fb923c',
+    secondaryColor: '#991b1b',
+    accentColor: '#fef08a',
+    effect: 'burn',
+    description: 'Memanggil naga api merah-emas menembus musuh dan membakar mereka hidup-hidup.',
+    evolvedDescription: 'Naga surya kembar menyapu medan pertempuran dengan bara neraka abadi!',
+  },
+  {
+    id: 'sk_susanoo_shrine',
+    name: 'Tebasan Susanoo',
+    evolvedName: 'Susanoo: Gerhana Langit',
+    category: 'domain',
+    inspiration: 'Naruto / JJK',
+    pattern: 'time_slash',
+    baseDamage: 54,
+    baseCooldown: 2.15,
+    baseArea: 250,
+    baseCount: 3,
+    maxLevel: 6,
+    color: '#c084fc',
+    secondaryColor: '#3b0764',
+    accentColor: '#fde047',
+    effect: 'lightning',
+    description: 'Menandai yokai dalam aura ungu raksasa lalu menyabet dengan petir dimensi.',
+    evolvedDescription: 'Gelombang zirah Susanoo membelah seluruh musuh dengan sambaran ungu-emas!',
   },
 ];
 
@@ -747,6 +926,14 @@ const RAW_WEAPONS: RawWeaponEntry[] = [
   { name: 'Kuro-Scythe', family: 'bell', rarity: 'epic', damage: 68, cooldown: 0.42, range: 195, speed: 0, count: 4, crit: 0.26, critMult: 2.3, knockback: 270, effect: 'lifesteal', pattern: 'kagune_lash', color: '#e879f9', trail: '#9333ea', cost: 520, description: 'Sabit & cambuk bayangan ungu berputar 360 derajat menyedot HP.' },
   { name: 'Raijin-Taiko', family: 'bell', rarity: 'legendary', damage: 102, cooldown: 0.5, range: 235, speed: 0, count: 4, crit: 0.3, critMult: 2.45, knockback: 320, effect: 'lightning', pattern: 'judradjim_storm', color: '#fde047', trail: '#3b82f6', cost: 1180, description: 'Dentuman drum petir yang menyambar 4 area luas di sekitar.' },
   { name: 'Tsukuyomi-Domain', family: 'bell', rarity: 'mythic', damage: 148, cooldown: 0.44, range: 270, speed: 0, count: 3, crit: 0.36, critMult: 2.75, knockback: 360, effect: 'vortex', pattern: 'domain_nova', color: '#fda4af', trail: '#fde047', cost: 2600, description: 'Domain Bulan Merah super luas yang menyedot & meluluhlantakkan layar.' },
+
+  // NEW ANIME-INSPIRED ARSENAL (31-36: 1 per weapon family!)
+  { name: 'Enma-Cursed', family: 'katana', rarity: 'legendary', damage: 94, cooldown: 0.31, range: 210, speed: 0, count: 3, crit: 0.32, critMult: 2.5, knockback: 265, effect: 'lightning', pattern: 'time_slash', color: '#c084fc', trail: '#a855f7', cost: 1120, description: 'Terinspirasi One Piece: katana terkutuk yang mengiris dimensi dengan petir ungu.' },
+  { name: 'Rasen-Grimoire', family: 'ofuda', rarity: 'legendary', damage: 88, cooldown: 0.42, range: 470, speed: 460, count: 2, crit: 0.28, critMult: 2.35, knockback: 185, effect: 'vortex', pattern: 'rasen_spiral', color: '#67e8f9', trail: '#0284c7', cost: 1240, description: 'Terinspirasi Naruto: melempar bola cakra angin penyedot yokai yang meledak.' },
+  { name: 'Black-Flash-Seal', family: 'shuriken', rarity: 'mythic', damage: 138, cooldown: 0.29, range: 250, speed: 0, count: 4, crit: 0.45, critMult: 2.9, knockback: 250, effect: 'lightning', pattern: 'black_flash_dash', color: '#ef4444', trail: '#09090b', cost: 2450, description: 'Terinspirasi JJK: segel Kilatan Hitam merah-pekat dengan peluang crit mematikan.' },
+  { name: 'Seiryu-Trident', family: 'yari', rarity: 'epic', damage: 74, cooldown: 0.38, range: 360, speed: 420, count: 2, crit: 0.24, critMult: 2.2, knockback: 245, effect: 'freeze', pattern: 'water_dragon', color: '#38bdf8', trail: '#0369a1', cost: 580, description: 'Terinspirasi Demon Slayer: gelombang naga air biru bergulung pembeku barisan.' },
+  { name: 'Excalibur-Arc', family: 'bow', rarity: 'mythic', damage: 176, cooldown: 0.46, range: 620, speed: 0, count: 2, crit: 0.4, critMult: 2.85, knockback: 330, effect: 'nova', pattern: 'zoltraak_beam', color: '#fde047', trail: '#f59e0b', cost: 2750, description: 'Terinspirasi Fate: busur suci penembak sinar emas Excalibur penembus seluruh layar.' },
+  { name: 'Susanoo-Chime', family: 'bell', rarity: 'mythic', damage: 158, cooldown: 0.44, range: 290, speed: 0, count: 4, crit: 0.36, critMult: 2.75, knockback: 350, effect: 'lightning', pattern: 'time_slash', color: '#d8b4fe', trail: '#7e22ce', cost: 2900, description: 'Terinspirasi Naruto: lonceng zirah ungu raksasa yang mencabik ruang & petir.' },
 ];
 
 export const WEAPONS: WeaponDef[] = RAW_WEAPONS.map((raw, idx) => ({

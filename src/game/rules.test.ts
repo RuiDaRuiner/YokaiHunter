@@ -43,12 +43,12 @@ test('catalog contains exactly 20 colossal bosses with progressive HP and scale'
   }
 });
 
-test('catalog contains exactly 30 unique weapons across 6 families', () => {
-  assert.equal(WEAPONS.length, 30);
+test('catalog contains exactly 36 unique weapons across 6 families', () => {
+  assert.equal(WEAPONS.length, 36);
   const ids = new Set(WEAPONS.map((w) => w.id));
   const names = new Set(WEAPONS.map((w) => w.name));
-  assert.equal(ids.size, 30);
-  assert.equal(names.size, 30);
+  assert.equal(ids.size, 36);
+  assert.equal(names.size, 36);
   const families = new Set(WEAPONS.map((w) => w.family));
   assert.equal(families.size, 6);
   assert.equal(WEAPONS[0].cost, 0, 'Starter weapon must be free');
@@ -118,7 +118,7 @@ test('weapon unlock deducts coins and equips automatically into open slot', () =
 });
 
 test('characters, endless stages 1-100+, and focused 3-slot build system work cleanly', async () => {
-  const { ACTIVE_SKILLS, CHARACTERS, STAGES, BIOME_LABELS, getStageById } = await import('./catalog');
+  const { ACTIVE_SKILLS, CHARACTERS, STAGES, ULTIMATES, BIOME_LABELS, getStageById } = await import('./catalog');
   const {
     MAX_BUILD_SKILLS,
     computeBuildSynergy,
@@ -130,7 +130,9 @@ test('characters, endless stages 1-100+, and focused 3-slot build system work cl
   assert.equal(CHARACTERS.length, 1);
   assert.equal(CHARACTERS[0].name, 'Akari');
   assert.equal(STAGES.length, 5);
-  assert.equal(ACTIVE_SKILLS.length, 12);
+  assert.equal(ULTIMATES.length, 5);
+  assert.equal(new Set(ULTIMATES.map((u) => u.id)).size, 5);
+  assert.equal(ACTIVE_SKILLS.length, 18);
   assert.equal(Object.keys(BIOME_LABELS).length, 7);
   assert.equal(MAX_BUILD_SKILLS, 3);
 
@@ -180,5 +182,23 @@ test('characters, endless stages 1-100+, and focused 3-slot build system work cl
 
   const stage3World = generateWorld(555, 3);
   assert.equal(stage3World.getBiomeAt(WORLD_CENTER_X, WORLD_CENTER_Y), STAGES[2].primaryBiome);
+});
+
+test('endless threat scaling and personal best save defaults work cleanly', async () => {
+  const { getThreatInfo } = await import('./rules');
+  const def = createDefaultSave();
+  assert.equal(def.bestTimeSec, 0);
+  assert.equal(def.bestStage, 1);
+  assert.equal(def.bestCombo, 0);
+
+  const t0 = getThreatInfo(0, 1, 0);
+  const tMid = getThreatInfo(240, 3, 2);
+  const tHigh = getThreatInfo(600, 8, 5);
+  const tMax = getThreatInfo(900, 15, 10);
+  assert.equal(t0.label, 'TENANG');
+  assert.ok(tMid.level > t0.level);
+  assert.ok(tHigh.level > tMid.level);
+  assert.ok(tMax.level >= tHigh.level);
+  assert.equal(tMax.label, 'MUSTAHIL');
 });
 

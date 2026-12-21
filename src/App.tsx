@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArmoryModal } from './components/ArmoryModal';
 import { BestiaryModal } from './components/BestiaryModal';
 import { Hud } from './components/Hud';
+import { MobileControls } from './components/MobileControls';
 import { ChestModal, GameOverModal, PauseModal } from './components/StatusModals';
 import { TitleScreen } from './components/TitleScreen';
 import { UpgradeModal } from './components/UpgradeModal';
@@ -67,24 +68,44 @@ export default function App() {
     engineRef.current?.setMinimapCanvas(c);
   }, []);
 
+  const handleTouchMove = useCallback((dx: number, dy: number) => {
+    engineRef.current?.setMoveInput(dx, dy);
+  }, []);
+
+  const handleTouchDash = useCallback(() => {
+    engineRef.current?.triggerDash();
+  }, []);
+
+  const handleTouchUlt = useCallback(() => {
+    engineRef.current?.triggerUltimate();
+  }, []);
+
+  const handleTouchInteract = useCallback(() => {
+    engineRef.current?.tryInteract();
+  }, []);
+
   return (
-    <main className="relative w-full h-full overflow-hidden bg-[#0b0d14]">
+    <main className="relative w-full h-[100dvh] overflow-hidden bg-[#0b0d14] touch-none">
       <canvas
         ref={canvasRef}
         data-testid="game-canvas"
-        className="block w-full h-full cursor-crosshair pixelated"
+        className="block w-full h-full cursor-crosshair pixelated touch-none"
       />
 
       {hud?.phase === 'title' && (
         <TitleScreen
           bestScore={save.bestScore}
+          bestTimeSec={save.bestTimeSec}
+          bestStage={save.bestStage}
           discoveredGhosts={Object.keys(save.discoveredGhosts).length}
           defeatedBosses={Object.keys(save.defeatedBosses).length}
           selectedCharacter={save.selectedCharacter}
           selectedStage={save.selectedStage}
+          selectedUltimate={save.selectedUltimate}
           clearedStages={save.clearedStages}
           onSelectCharacter={(id) => engineRef.current?.setCharacter(id)}
           onSelectStage={(stageId) => engineRef.current?.setStage(stageId)}
+          onSelectUltimate={(ultId) => engineRef.current?.setUltimate(ultId)}
           onRandomizeWorld={() => engineRef.current?.randomizeWorld()}
           onStart={() => engineRef.current?.startNewRun()}
           onOpenArmory={openArmory}
@@ -99,12 +120,24 @@ export default function App() {
           onBindMinimap={bindMinimap}
           onSelectSlot={(idx) => engineRef.current?.selectWeaponSlot(idx)}
           onTriggerUlt={() => engineRef.current?.triggerUltimate()}
+          onCycleUlt={() => engineRef.current?.cycleUltimate()}
           onSummonBoss={() => engineRef.current?.summonBoss()}
+          onAddCurse={() => engineRef.current?.addCurse()}
           onToggleAutoAttack={() => engineRef.current?.toggleAutoAttack()}
           onOpenArmory={openArmory}
           onOpenBestiary={openBestiary}
           onToggleMute={() => engineRef.current?.toggleMute()}
           onTogglePause={() => engineRef.current?.togglePause()}
+        />
+      )}
+
+      {hud && hud.phase === 'playing' && (
+        <MobileControls
+          hud={hud}
+          onMove={handleTouchMove}
+          onDash={handleTouchDash}
+          onUlt={handleTouchUlt}
+          onInteract={handleTouchInteract}
         />
       )}
 
@@ -145,6 +178,7 @@ export default function App() {
           onUnlockWeapon={(id) => engineRef.current?.unlockWeapon(id)}
           onUpgradeWeapon={(id) => engineRef.current?.upgradeWeapon(id)}
           onEquipWeapon={(id) => engineRef.current?.equipWeapon(id)}
+          onSelectUltimate={(ultId) => engineRef.current?.setUltimate(ultId)}
           onBuyMeta={(id) => engineRef.current?.buyMetaUpgrade(id)}
         />
       )}

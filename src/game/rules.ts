@@ -5,6 +5,7 @@ import {
   GHOSTS,
   LEVEL_UPGRADES,
   META_UPGRADES,
+  ULTIMATES,
   WEAPONS,
   getCharacterById,
   getSkillById,
@@ -19,6 +20,7 @@ import type {
   PersistentSave,
   PlayerStatsSnapshot,
   Rarity,
+  UltimateId,
   WeaponDef,
 } from './types';
 
@@ -47,8 +49,12 @@ export function createDefaultSave(): PersistentSave {
     bestScore: 0,
     bestTier: 1,
     bestKills: 0,
+    bestTimeSec: 0,
+    bestStage: 1,
+    bestCombo: 0,
     selectedCharacter: 'akari',
     selectedStage: 1,
+    selectedUltimate: 'tsukuyomi_cleave',
     clearedStages: {},
     unlockedWeapons: ['wpn_01', 'wpn_02', 'wpn_06'],
     equippedSlots: ['wpn_01', 'wpn_02', 'wpn_06'],
@@ -74,6 +80,9 @@ export function loadSave(): PersistentSave {
       typeof parsed.selectedStage === 'number' && parsed.selectedStage >= 1 && parsed.selectedStage <= 5
         ? Math.floor(parsed.selectedStage)
         : 1;
+    const validUlt = ULTIMATES.some((u) => u.id === parsed.selectedUltimate)
+      ? (parsed.selectedUltimate as UltimateId)
+      : def.selectedUltimate;
     return {
       coins:
         typeof parsed.coins === 'number' && Number.isFinite(parsed.coins)
@@ -85,8 +94,12 @@ export function loadSave(): PersistentSave {
           ? Math.max(1, Math.min(20, Math.floor(parsed.bestTier)))
           : 1,
       bestKills: typeof parsed.bestKills === 'number' ? Math.max(0, Math.floor(parsed.bestKills)) : 0,
+      bestTimeSec: typeof parsed.bestTimeSec === 'number' ? Math.max(0, Math.floor(parsed.bestTimeSec)) : 0,
+      bestStage: typeof parsed.bestStage === 'number' ? Math.max(1, Math.floor(parsed.bestStage)) : 1,
+      bestCombo: typeof parsed.bestCombo === 'number' ? Math.max(0, Math.floor(parsed.bestCombo)) : 0,
       selectedCharacter: validChar,
       selectedStage: validStage,
+      selectedUltimate: validUlt,
       clearedStages:
         parsed.clearedStages && typeof parsed.clearedStages === 'object' ? parsed.clearedStages : {},
       unlockedWeapons:
@@ -158,6 +171,21 @@ export function computeDifficultyTier(kills: number, elapsedSec: number, bossesD
   const byTime = 1 + Math.floor(elapsedSec / 42);
   const byBoss = 1 + bossesDefeated;
   return Math.max(1, Math.max(byKills, byTime, byBoss));
+}
+
+export function getThreatInfo(
+  elapsedSec: number,
+  stageId: number,
+  curseLevel: number
+): { label: string; color: string; level: number } {
+  const score = elapsedSec / 55 + (stageId - 1) * 1.15 + curseLevel * 0.85;
+  if (score < 1.2) return { label: 'TENANG', color: '#4ade80', level: 1 };
+  if (score < 2.6) return { label: 'WASPADA', color: '#facc15', level: 2 };
+  if (score < 4.4) return { label: 'BRUTAL', color: '#fb923c', level: 3 };
+  if (score < 6.6) return { label: 'GILA', color: '#f43f5e', level: 4 };
+  if (score < 9.2) return { label: 'BENCANA', color: '#c084fc', level: 5 };
+  if (score < 12.5) return { label: 'NERAKA', color: '#ef4444', level: 6 };
+  return { label: 'MUSTAHIL', color: '#fde047', level: 7 };
 }
 
 const ghostPoolRangeCache = new Map<string, GhostDef[]>();
@@ -480,6 +508,14 @@ export function getSkillCount(
       ? 3
       : skill.pattern === 'meteor_rain'
       ? 3
+      : skill.pattern === 'black_flash_dash'
+      ? 3
+      : skill.pattern === 'time_slash'
+      ? 3
+      : skill.pattern === 'water_dragon'
+      ? 2
+      : skill.pattern === 'rasen_spiral'
+      ? 2
       : 1;
   return Math.min(
     16,
