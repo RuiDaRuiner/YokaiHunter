@@ -558,6 +558,10 @@ export class YokaiGameEngine {
   private lastFrameDt = 0.016;
   private emaFrameMs = 16.6;
   private isMobileDevice = false;
+  // Auto-adaptive mobile graphics tier: 2 = Tinggi, 1 = Seimbang, 0 = Lancar (only active on mobile)
+  private mobileQualityTier: 0 | 1 | 2 = 2;
+  private qualityCheckTimer = 1.6;
+  private qualityCooldown = 0;
   private canvasLeft = 0;
   private canvasTop = 0;
   private propRenderCache = new Map<
@@ -609,6 +613,7 @@ export class YokaiGameEngine {
     this.selectedUltimate = this.save.selectedUltimate ?? 'tsukuyomi_cleave';
     this.stageDef = getStageById(this.selectedStage);
     soundEngine.muted = this.save.muted;
+    soundEngine.setMobileMode(this.isMobileDevice);
     this.pStats = computePlayerStatsFromSave(this.save, 'akari');
     this.world = generateWorld(this.worldSeed, this.selectedStage);
     this.atlas = new SpriteAtlas();
@@ -697,9 +702,66 @@ export class YokaiGameEngine {
       this.lastFrameDt = dt;
       this.update(dt);
       this.render();
+      if (this.isMobileDevice) {
+        this.updateMobileQuality(dt);
+      }
       this.rafId = requestAnimationFrame(tick);
     };
     this.rafId = requestAnimationFrame(tick);
+  }
+
+  private getMobileDprCap(): number {
+    if (this.mobileQualityTier === 2) return 1.3;
+    if (this.mobileQualityTier === 1) return 1.05;
+    return 0.85;
+  }
+
+  private getMaxSlashes(): number {
+    if (!this.isMobileDevice || this.mobileQualityTier === 2) return MAX_SLASHES;
+    return this.mobileQualityTier === 1 ? 30 : 22;
+  }
+
+  private applyMobileDpr() {
+    const rawDpr = window.devicePixelRatio || 1;
+    const dpr = Math.min(rawDpr, this.getMobileDprCap());
+    const targetW = Math.round(this.viewW * dpr);
+    const targetH = Math.round(this.viewH * dpr);
+    if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+      this.canvas.width = targetW;
+      this.canvas.height = targetH;
+      this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      this.ctx.imageSmoothingEnabled = false;
+    }
+  }
+
+  private updateMobileQuality(dt: number) {
+    if (this.phase !== 'playing') return;
+    if (this.qualityCooldown > 0) {
+      this.qualityCooldown -= dt;
+      return;
+    }
+    this.qualityCheckTimer -= dt;
+    if (this.qualityCheckTimer > 0) return;
+    this.qualityCheckTimer = 1.0;
+
+    let nextTier: 0 | 1 | 2 = this.mobileQualityTier;
+    if (this.emaFrameMs > 36 && this.mobileQualityTier > 0) {
+      // Severe frame drop on phone -> jump directly to ultra-smooth mode
+      nextTier = 0;
+      this.qualityCooldown = 4.5;
+    } else if (this.emaFrameMs > 26 && this.mobileQualityTier > 0) {
+      nextTier = (this.mobileQualityTier - 1) as 0 | 1 | 2;
+      this.qualityCooldown = 3.5;
+    } else if (this.emaFrameMs < 18.2 && this.mobileQualityTier < 2) {
+      // Generous headroom hysteresis so resolution never bounces/flickers
+      nextTier = (this.mobileQualityTier + 1) as 0 | 1 | 2;
+      this.qualityCooldown = 7.5;
+    }
+
+    if (nextTier !== this.mobileQualityTier) {
+      this.mobileQualityTier = nextTier;
+      this.applyMobileDpr();
+    }
   }
 
   public destroy() {
@@ -1531,8 +1593,9 @@ export class YokaiGameEngine {
       this.petFacing = targetX >= this.petX ? 1 : -1;
     }
 
-    // Subtle ambient aura particles for Mythic & Legendary pets
-    if ((pet.rarity === 'mythic' || pet.rarity === 'legendary') && Math.random() < dt * (pet.archetype === 'kyubi' ? 8 : 5)) {
+    // Subtle ambient aura particles for Mythic & Legendary pets (scaled back automatically on low-end mobile)
+    const allowPetAura = !this.isMobileDevice || this.mobileQualityTier > 0;
+    if (allowPetAura && (pet.rarity === 'mythic' || pet.rarity === 'legendary') && Math.random() < dt * (pet.archetype === 'kyubi' ? 8 : 5)) {
       this.spawnParticle(
         this.petX + (Math.random() - 0.5) * 28 * pet.scale,
         this.petY - pet.hoverHeight + (Math.random() - 0.5) * 24,
@@ -1588,6 +1651,7 @@ export class YokaiGameEngine {
 
     switch (pet.skillKind) {
       case 'bijudama': {
+        soundEngine.petAttack('bijudama');
         // Kyubi's Colossal Bijudama Blast!
         const bx = aimX;
         const by = aimY;
@@ -1630,6 +1694,7 @@ export class YokaiGameEngine {
         break;
       }
       case 'wyvern_meteor': {
+        soundEngine.petAttack('wyvern');
         // Huge Rare Wyvern Fire Breath + Magma Meteor Impact!
         const blastR = 148 * this.pStats.areaMult;
         this.trauma = Math.min(1, this.trauma + 0.28);
@@ -1665,6 +1730,7 @@ export class YokaiGameEngine {
         break;
       }
       case 'dragon_breath': {
+        soundEngine.petAttack('dragon');
         this.projectiles.push({
           ...hitPool('lightning', 8),
           shape: 'dragon',
@@ -1677,6 +1743,7 @@ export class YokaiGameEngine {
         break;
       }
       case 'phoenix_nova': {
+        soundEngine.petAttack('phoenix');
         const healAmt = Math.round(this.pStats.maxHp * 0.04);
         this.pHp = Math.min(this.pStats.maxHp, this.pHp + healAmt);
         this.addFloatingText(this.px, this.py - 32, `+${healAmt} HP`, '#fde047', 1.05, false);
@@ -1706,6 +1773,7 @@ export class YokaiGameEngine {
       }
       case 'chakra_cleave':
       case 'moon_fang': {
+        soundEngine.petAttack('heavy');
         this.projectiles.push({
           ...hitPool('pierce', 7),
           shape: 'wave',
@@ -1717,6 +1785,7 @@ export class YokaiGameEngine {
       }
       case 'dharma_lightning':
       case 'chain_bolt': {
+        soundEngine.petAttack(pet.skillKind === 'dharma_lightning' ? 'heavy' : 'light');
         if (nearest) {
           this.damageEnemy(nearest, dmg, true, 120, nearest.x - this.petX, nearest.y - this.petY);
           this.triggerChainLightning(nearest, Math.round(dmg * 0.72), pet.accentColor);
@@ -1743,6 +1812,7 @@ export class YokaiGameEngine {
         break;
       }
       case 'spirit_vortex': {
+        soundEngine.petAttack('heavy');
         const r = 175;
         this.slashes.push({
           x: aimX,
@@ -1774,6 +1844,7 @@ export class YokaiGameEngine {
       }
       case 'foxfire_volley':
       case 'star_barrage': {
+        soundEngine.petAttack('light');
         for (let k = -1; k <= 1; k++) {
           const a = angle + k * 0.24;
           this.projectiles.push({
@@ -1844,7 +1915,7 @@ export class YokaiGameEngine {
       return;
     }
     this.curseLevel += 1;
-    soundEngine.comboMilestone(Math.min(200, this.curseLevel * 25));
+    soundEngine.curseActivate();
     this.screenFlash = 0.24;
     this.screenFlashColor = '#e11d48';
     this.trauma = Math.min(1, this.trauma + 0.32);
@@ -1952,7 +2023,7 @@ export class YokaiGameEngine {
       this.activeEventTimer = meta.duration;
       this.eventSpawnAccum = 0;
 
-      soundEngine.bossSpawn();
+      soundEngine.eventStart(picked);
       this.screenFlash = 0.22;
       this.screenFlashColor = meta.color;
       this.trauma = Math.min(1, this.trauma + 0.28);
@@ -1998,7 +2069,7 @@ export class YokaiGameEngine {
     const { damage: baseUltDmg } = calculateAttackDamage(activeWeapon, wLevel, this.pStats, 0.01, 1.0);
     const aimAngle = this.getAimAngle();
 
-    soundEngine.ultimate();
+    soundEngine.ultimate(ult.id);
     this.speedLinesTimer = 0.72;
     this.impactFrameMax = 0.085;
     this.impactFrameTimer = this.impactFrameMax;
@@ -2025,7 +2096,6 @@ export class YokaiGameEngine {
 
     if (ult.id === 'malevolent_shrine') {
       // Sukuna-inspired expanding blood domain with 4 rapid multi-wave Dismantle flurries!
-      soundEngine.voidImplode();
       this.slashes.push({
         x: this.px,
         y: this.py - 12,
@@ -2049,7 +2119,6 @@ export class YokaiGameEngine {
 
     if (ult.id === 'infinite_void_purple') {
       // Gojo-inspired Hollow Purple: converging red+blue flash then colossal erasure orb!
-      soundEngine.voidImplode();
       this.slashes.push({
         x: this.px,
         y: this.py - 14,
@@ -2093,7 +2162,6 @@ export class YokaiGameEngine {
 
     if (ult.id === 'excalibur_starfall') {
       // Fate-inspired colossal Excalibur holy beam + 12 Gate of Babylon golden homing swords!
-      soundEngine.thunder();
       const beamLen = 780;
       const beamW = 68;
       this.slashes.push({
@@ -2161,7 +2229,6 @@ export class YokaiGameEngine {
 
     if (ult.id === 'shinra_bankai') {
       // Bleach-inspired Senbonzakura/Hyorinmaru: freeze storm, heal 20% HP, 20 homing sakura-ice petals!
-      soundEngine.sakuraBurst();
       const heal = Math.round(this.pStats.maxHp * 0.2);
       this.pHp = Math.min(this.pStats.maxHp, this.pHp + heal);
       this.pGhostHp = Math.max(this.pGhostHp, this.pHp);
@@ -2713,9 +2780,9 @@ export class YokaiGameEngine {
     const rect = this.canvas.getBoundingClientRect();
     this.canvasLeft = rect.left;
     this.canvasTop = rect.top;
-    // Smart DPR cap: ultra-crisp on PC (up to 1.75x) and rock-solid 60fps on high-DPI phones (up to 1.35x)
+    // Smart DPR cap: ultra-crisp on PC (up to 1.75x) and adaptive 60fps scaling on phones
     const rawDpr = window.devicePixelRatio || 1;
-    const dpr = Math.min(rawDpr, this.isMobileDevice ? 1.35 : 1.75);
+    const dpr = Math.min(rawDpr, this.isMobileDevice ? this.getMobileDprCap() : 1.75);
     this.viewW = Math.max(320, Math.round(rect.width || window.innerWidth));
     this.viewH = Math.max(240, Math.round(rect.height || window.innerHeight));
     this.canvas.width = Math.round(this.viewW * dpr);
@@ -4822,7 +4889,7 @@ export class YokaiGameEngine {
     }
 
     // Directional razor blade-cut glint across struck enemy at exact attack angle
-    if (this.slashes.length < MAX_SLASHES - 4 && (isCrit || e.isBoss || e.isElite || Math.random() < 0.45)) {
+    if (this.slashes.length < this.getMaxSlashes() - 4 && (isCrit || e.isBoss || e.isElite || Math.random() < 0.45)) {
       this.slashes.push({
         x: e.x + (Math.random() - 0.5) * 10,
         y: e.y - 8 + (Math.random() - 0.5) * 10,
@@ -6021,8 +6088,9 @@ export class YokaiGameEngine {
       this.slashes[i].life -= dt;
       if (this.slashes[i].life <= 0) this.slashes.splice(i, 1);
     }
-    if (this.slashes.length > MAX_SLASHES) {
-      this.slashes.splice(0, this.slashes.length - MAX_SLASHES);
+    const maxSlashes = this.getMaxSlashes();
+    if (this.slashes.length > maxSlashes) {
+      this.slashes.splice(0, this.slashes.length - maxSlashes);
     }
   }
 
@@ -6069,7 +6137,9 @@ export class YokaiGameEngine {
       }
     }
 
-    const rate = weather === 'rain_storm' ? 0.015 : weather === 'blizzard' ? 0.028 : 0.065;
+    const baseRate = weather === 'rain_storm' ? 0.015 : weather === 'blizzard' ? 0.028 : 0.065;
+    const rateMult = !this.isMobileDevice || this.mobileQualityTier === 2 ? 1.0 : this.mobileQualityTier === 1 ? 1.65 : 2.9;
+    const rate = baseRate * rateMult;
     if (this.ambientTimer <= 0) {
       this.ambientTimer = rate;
       const biome = this.world.getBiomeAt(this.camX, this.camY);
@@ -6082,7 +6152,7 @@ export class YokaiGameEngine {
         this.spawnParticle(sx, sy, -95 + Math.random() * 35, 110 + Math.random() * 55, 3.5, '#e0f2fe', 4.0, 'snow');
       } else if (weather === 'ash_embers') {
         this.spawnParticle(sx, this.camY + this.viewH / 2 + 12, (Math.random() - 0.5) * 45, -75 - Math.random() * 45, 3.5, Math.random() < 0.5 ? '#fb923c' : '#fde047', 3.4, 'ember');
-        if (Math.random() < 0.45) {
+        if ((!this.isMobileDevice || this.mobileQualityTier > 0) && Math.random() < 0.45) {
           this.spawnParticle(sx, sy, -22, 48, 2.5, 'rgba(148, 163, 184, 0.45)', 4.5, 'snow');
         }
       } else if (weather === 'eclipse_void') {
@@ -6129,7 +6199,11 @@ export class YokaiGameEngine {
   }
 
   private spawnBurst(x: number, y: number, color: string, count: number, kind: Particle['kind']) {
-    for (let i = 0; i < count; i++) {
+    const scaled =
+      !this.isMobileDevice || this.mobileQualityTier === 2
+        ? count
+        : Math.max(2, Math.round(count * (this.mobileQualityTier === 1 ? 0.7 : 0.45)));
+    for (let i = 0; i < scaled; i++) {
       const a = Math.random() * Math.PI * 2;
       const spd = 60 + Math.random() * 210;
       this.spawnParticle(
@@ -6627,7 +6701,7 @@ export class YokaiGameEngine {
     }
 
     // LRU memory bound so exploring the vast 6400×6400 world never bloats mobile RAM
-    const maxChunks = this.isMobileDevice ? 22 : 42;
+    const maxChunks = !this.isMobileDevice ? 42 : this.mobileQualityTier === 0 ? 16 : 22;
     if (this.terrainChunkCache.size > maxChunks) {
       const centerCx = (cx0 + cx1) * 0.5;
       const centerCy = (cy0 + cy1) * 0.5;
@@ -8400,6 +8474,7 @@ export class YokaiGameEngine {
   }
 
   private renderLanternGlows(ctx: CanvasRenderingContext2D, left: number, top: number) {
+    if (this.isMobileDevice && this.mobileQualityTier === 0) return;
     const now = this.renderNow * 0.005;
     const minX = left - 96;
     const minY = top - 96;
@@ -8495,8 +8570,8 @@ export class YokaiGameEngine {
       ctx.globalAlpha = 1;
     }
 
-    // Silky pre-baked soft radial vignette (replaces harsh 18px solid rectangle edge bars!)
-    if (this.vignetteCanvas) {
+    // Silky pre-baked soft radial vignette (skipped on low-tier mobile to save full-screen fill-rate)
+    if (this.vignetteCanvas && (!this.isMobileDevice || this.mobileQualityTier > 0)) {
       ctx.drawImage(this.vignetteCanvas, 0, 0);
     }
   }
