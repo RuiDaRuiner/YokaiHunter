@@ -15,6 +15,16 @@ import {
   getWeaponById,
 } from './catalog';
 import {
+  PETS,
+  PET_SUMMON_COST,
+  computePetUpgradeCost,
+  drawPet,
+  getPetById,
+  getPetCooldownAtLevel,
+  getPetDamageAtLevel,
+  rollPetGacha,
+} from './pets';
+import {
   MAX_BUILD_SKILLS,
   applyLevelUpgrade,
   calculateAttackDamage,
@@ -97,6 +107,7 @@ import type {
   HudSkillState,
   HudSnapshot,
   PersistentSave,
+  PetDef,
   PlayerStatsSnapshot,
   StageDef,
   UltimateId,
@@ -536,8 +547,13 @@ export class YokaiGameEngine {
   private enemyGridCols = Math.ceil(WORLD_WIDTH / ENEMY_CELL_SIZE);
   private enemyGridRows = Math.ceil(WORLD_HEIGHT / ENEMY_CELL_SIZE);
   private enemyGrid: EnemyEntity[][] = [];
-  private drawList: Array<{ y: number; prop: WorldProp | null; enemy: EnemyEntity | null; isPlayer: boolean }> = [];
-  private drawListPool: Array<{ y: number; prop: WorldProp | null; enemy: EnemyEntity | null; isPlayer: boolean }> = [];
+  private drawList: Array<{ y: number; prop: WorldProp | null; enemy: EnemyEntity | null; isPlayer: boolean; isPet?: boolean }> = [];
+  private drawListPool: Array<{ y: number; prop: WorldProp | null; enemy: EnemyEntity | null; isPlayer: boolean; isPet?: boolean }> = [];
+  private petX = WORLD_CENTER_X - 64;
+  private petY = WORLD_CENTER_Y + 20;
+  private petFacing = 1;
+  private petTimer = 1.4;
+  private petAttackPulse = 0;
   private renderNow = 0;
   private lastFrameDt = 0.016;
   private emaFrameMs = 16.6;
@@ -982,6 +998,11 @@ export class YokaiGameEngine {
     this.defeatedLastBossDelay = 0;
     this.camX = this.px;
     this.camY = this.py;
+    this.petX = this.px - 68;
+    this.petY = this.py + 8;
+    this.petFacing = 1;
+    this.petTimer = 1.1;
+    this.petAttackPulse = 0;
     this.hitstop = 0;
     this.eliteHitstopCd = 0;
     this.trauma = 0;
@@ -1379,6 +1400,441 @@ export class YokaiGameEngine {
     this.onSaveUpdate({ ...this.save });
     this.emitHud();
     return true;
+  }
+
+  private applyLivePetStats() {
+    const oldMaxHp = this.pStats.maxHp;
+    this.pStats = computePlayerStatsFromSave(this.save, this.selectedCharacter);
+    if (this.pStats.maxHp > oldMaxHp) {
+      this.pHp += this.pStats.maxHp - oldMaxHp;
+      this.pGhostHp = Math.max(this.pGhostHp, this.pHp);
+    } else if (this.pHp > this.pStats.maxHp) {
+      this.pHp = this.pStats.maxHp;
+    }
+  }
+
+  public unlockPet(petId: string): boolean {
+    const pet = getPetById(petId);
+    if (!pet) return false;
+    if (this.save.unlockedPets.includes(petId)) return true;
+    if (this.save.coins < pet.cost) return false;
+    this.save = {
+      ...this.save,
+      coins: this.save.coins - pet.cost,
+      unlockedPets: [...this.save.unlockedPets, petId],
+      petLevels: { ...this.save.petLevels, [petId]: 1 },
+      equippedPet: petId,
+    };
+    this.applyLivePetStats();
+    persistSave(this.save);
+    soundEngine.levelUp();
+    this.onSaveUpdate({ ...this.save });
+    this.emitHud();
+    return true;
+  }
+
+  public upgradePet(petId: string): boolean {
+    const pet = getPetById(petId);
+    if (!pet || !this.save.unlockedPets.includes(petId)) return false;
+    const curLvl = this.save.petLevels[petId] ?? 1;
+    if (curLvl >= 10) return false;
+    const cost = computePetUpgradeCost(pet, curLvl);
+    if (this.save.coins < cost) return false;
+    this.save = {
+      ...this.save,
+      coins: this.save.coins - cost,
+      petLevels: { ...this.save.petLevels, [petId]: curLvl + 1 },
+    };
+    this.applyLivePetStats();
+    persistSave(this.save);
+    soundEngine.pickup();
+    this.onSaveUpdate({ ...this.save });
+    this.emitHud();
+    return true;
+  }
+
+  public equipPet(petId: string | null) {
+    if (petId !== null && !this.save.unlockedPets.includes(petId)) return;
+    this.save = { ...this.save, equippedPet: petId };
+    this.applyLivePetStats();
+    this.petTimer = 0.6;
+    this.petAttackPulse = 0.9;
+    persistSave(this.save);
+    soundEngine.pickup();
+    this.onSaveUpdate({ ...this.save });
+    this.emitHud();
+  }
+
+  public summonPetGacha(): { pet: PetDef; isNew: boolean; refundedCoins: number; upgradedLevel: number } | null {
+    if (this.save.coins < PET_SUMMON_COST) return null;
+    const { pet, nextPity } = rollPetGacha(this.save.petPity ?? 0);
+    const alreadyOwned = this.save.unlockedPets.includes(pet.id);
+    let nextCoins = this.save.coins - PET_SUMMON_COST;
+    let refundedCoins = 0;
+    let nextLvl = this.save.petLevels[pet.id] ?? 1;
+    let nextUnlocked = this.save.unlockedPets;
+    let nextEquipped = this.save.equippedPet;
+
+    if (alreadyOwned) {
+      if (nextLvl < 10) {
+        nextLvl += 1;
+      } else {
+        refundedCoins = Math.round(
+          pet.rarity === 'mythic' ? 520 : pet.rarity === 'legendary' ? 320 : pet.rarity === 'epic' ? 200 : 120
+        );
+        nextCoins += refundedCoins;
+      }
+    } else {
+      nextUnlocked = [...this.save.unlockedPets, pet.id];
+      nextLvl = 1;
+      // Auto-equip newly pulled Mythic/Legendary or if player has none equipped
+      if (!nextEquipped || pet.rarity === 'mythic' || pet.rarity === 'legendary') {
+        nextEquipped = pet.id;
+      }
+    }
+
+    this.save = {
+      ...this.save,
+      coins: nextCoins,
+      unlockedPets: nextUnlocked,
+      equippedPet: nextEquipped,
+      petLevels: { ...this.save.petLevels, [pet.id]: nextLvl },
+      petPity: nextPity,
+    };
+    this.applyLivePetStats();
+    persistSave(this.save);
+    soundEngine.levelUp();
+    this.onSaveUpdate({ ...this.save });
+    this.emitHud();
+    return { pet, isNew: !alreadyOwned, refundedCoins, upgradedLevel: nextLvl };
+  }
+
+  private updatePet(dt: number) {
+    const pet = getPetById(this.save.equippedPet);
+    if (!pet) return;
+    this.petAttackPulse = Math.max(0, this.petAttackPulse - dt * 2.4);
+
+    // Follow Akari with generous spacing for huge pets (Kyubi/Wyvern) so hero stays super readable
+    const sideOffset = (this.pFacing >= 0 ? -1 : 1) * pet.followDist;
+    const hoverX = Math.cos(this.elapsed * 1.45) * 18;
+    const hoverY = Math.sin(this.elapsed * 2.1) * 14 - (pet.archetype === 'wyvern' || pet.archetype === 'dragon' || pet.archetype === 'phoenix' ? 22 : 6);
+    const targetX = this.px + sideOffset + hoverX;
+    const targetY = this.py + hoverY;
+    const blend = 1 - Math.exp(-(pet.scale >= 1.8 ? 4.2 : 6.2) * dt);
+    this.petX += (targetX - this.petX) * blend;
+    this.petY += (targetY - this.petY) * blend;
+
+    const nearest = this.findNearestEnemy(620);
+    if (nearest) {
+      this.petFacing = nearest.x >= this.petX ? 1 : -1;
+    } else if (Math.abs(targetX - this.petX) > 4) {
+      this.petFacing = targetX >= this.petX ? 1 : -1;
+    }
+
+    // Subtle ambient aura particles for Mythic & Legendary pets
+    if ((pet.rarity === 'mythic' || pet.rarity === 'legendary') && Math.random() < dt * (pet.archetype === 'kyubi' ? 8 : 5)) {
+      this.spawnParticle(
+        this.petX + (Math.random() - 0.5) * 28 * pet.scale,
+        this.petY - pet.hoverHeight + (Math.random() - 0.5) * 24,
+        (Math.random() - 0.5) * 24,
+        -28 - Math.random() * 26,
+        pet.archetype === 'kyubi' ? 5 : 3.5,
+        Math.random() < 0.5 ? pet.accentColor : pet.primaryColor,
+        0.48,
+        'ember'
+      );
+    }
+
+    this.petTimer -= dt;
+    if (this.petTimer > 0) return;
+
+    const lvl = this.save.petLevels[pet.id] ?? 1;
+    const cd = getPetCooldownAtLevel(pet, lvl);
+    const dmg = Math.round(getPetDamageAtLevel(pet, lvl) * (1 + (this.pStats.damageMult - 1) * 0.55));
+    const isSupport = pet.skillKind === 'heal_pulse' || pet.skillKind === 'herb_heal' || pet.skillKind === 'phoenix_nova';
+    if (!nearest && !isSupport) {
+      this.petTimer = 0.25;
+      return;
+    }
+    this.petTimer = cd;
+    this.petAttackPulse = 1.0;
+
+    const aimX = nearest ? nearest.x : this.px + this.petFacing * 200;
+    const aimY = nearest ? nearest.y : this.py;
+    const angle = Math.atan2(aimY - this.petY, aimX - this.petX);
+    const hitPool = (eff: WeaponEffect = 'none', pierce = 1) => ({
+      x: this.petX,
+      y: this.petY - pet.hoverHeight * 0.5,
+      vx: Math.cos(angle) * 520,
+      vy: Math.sin(angle) * 520,
+      fromPlayer: true,
+      damage: dmg,
+      radius: 14,
+      color: pet.primaryColor,
+      trailColor: pet.accentColor,
+      secondaryColor: pet.secondaryColor,
+      life: 1.15,
+      maxLife: 1.15,
+      pierceLeft: pierce,
+      returning: false,
+      active: true,
+      hitIds: this.acquireHitSet(),
+      knockback: 140,
+      isCrit: Math.random() < 0.18,
+      angle,
+      shape: 'orb' as const,
+      effect: eff,
+    });
+
+    switch (pet.skillKind) {
+      case 'bijudama': {
+        // Kyubi's Colossal Bijudama Blast!
+        const bx = aimX;
+        const by = aimY;
+        const blastR = 175 * this.pStats.areaMult;
+        this.trauma = Math.min(1, this.trauma + 0.34);
+        this.slashes.push({
+          x: bx,
+          y: by,
+          angle: 0,
+          arc: Math.PI * 2,
+          radius: blastR,
+          life: 0.44,
+          maxLife: 0.44,
+          color: '#ff6b1a',
+          trailColor: '#fde047',
+          kind: 'mandala_burst',
+          intensity: 3,
+        });
+        this.groundMarks.push({
+          x: bx,
+          y: by + 4,
+          angle: 0,
+          radius: blastR * 0.68,
+          color: '#ea580c',
+          life: 2.2,
+          maxLife: 2.2,
+          kind: 'scorch',
+        });
+        this.spawnBurst(bx, by, '#fde047', 26, 'spark');
+        this.spawnBurst(bx, by, '#ef4444', 18, 'ember');
+        this.forEachEnemyInRect(bx - blastR, by - blastR, bx + blastR, by + blastR, (e) => {
+          const dx = e.x - bx;
+          const dy = e.y - by;
+          if (dx * dx + dy * dy <= blastR * blastR) {
+            e.burnTimer = Math.max(e.burnTimer, 3.2);
+            this.damageEnemy(e, dmg, true, 240, dx, dy);
+          }
+        });
+        this.addFloatingText(bx, by - 36, 'BIJUDAMA!', '#fde047', 1.25, true);
+        break;
+      }
+      case 'wyvern_meteor': {
+        // Huge Rare Wyvern Fire Breath + Magma Meteor Impact!
+        const blastR = 148 * this.pStats.areaMult;
+        this.trauma = Math.min(1, this.trauma + 0.28);
+        this.projectiles.push({
+          ...hitPool('burn', 6),
+          shape: 'wave',
+          radius: 42,
+          vx: Math.cos(angle) * 430,
+          vy: Math.sin(angle) * 430,
+        });
+        this.slashes.push({
+          x: aimX,
+          y: aimY,
+          angle: 0,
+          arc: Math.PI * 2,
+          radius: blastR,
+          life: 0.38,
+          maxLife: 0.38,
+          color: '#fb923c',
+          trailColor: '#991b1b',
+          kind: 'mandala_burst',
+          intensity: 2,
+        });
+        this.spawnBurst(aimX, aimY, '#fb923c', 24, 'ember');
+        this.forEachEnemyInRect(aimX - blastR, aimY - blastR, aimX + blastR, aimY + blastR, (e) => {
+          const dx = e.x - aimX;
+          const dy = e.y - aimY;
+          if (dx * dx + dy * dy <= blastR * blastR) {
+            e.burnTimer = Math.max(e.burnTimer, 3.0);
+            this.damageEnemy(e, dmg, Math.random() < 0.25, 220, dx, dy);
+          }
+        });
+        break;
+      }
+      case 'dragon_breath': {
+        this.projectiles.push({
+          ...hitPool('lightning', 8),
+          shape: 'dragon',
+          radius: 36,
+          vx: Math.cos(angle) * 560,
+          vy: Math.sin(angle) * 560,
+        });
+        if (nearest) this.triggerChainLightning(nearest, Math.round(dmg * 0.55), pet.accentColor);
+        this.spawnBurst(this.petX, this.petY - 24, pet.primaryColor, 12, 'spark');
+        break;
+      }
+      case 'phoenix_nova': {
+        const healAmt = Math.round(this.pStats.maxHp * 0.04);
+        this.pHp = Math.min(this.pStats.maxHp, this.pHp + healAmt);
+        this.addFloatingText(this.px, this.py - 32, `+${healAmt} HP`, '#fde047', 1.05, false);
+        const r = 150 * this.pStats.areaMult;
+        this.slashes.push({
+          x: this.px,
+          y: this.py,
+          angle: 0,
+          arc: Math.PI * 2,
+          radius: r,
+          life: 0.36,
+          maxLife: 0.36,
+          color: '#fb923c',
+          trailColor: '#fde047',
+          kind: 'mandala_burst',
+          intensity: 2,
+        });
+        this.forEachEnemyInRect(this.px - r, this.py - r, this.px + r, this.py + r, (e) => {
+          const dx = e.x - this.px;
+          const dy = e.y - this.py;
+          if (dx * dx + dy * dy <= r * r) {
+            e.burnTimer = Math.max(e.burnTimer, 2.8);
+            this.damageEnemy(e, dmg, false, 180, dx, dy);
+          }
+        });
+        break;
+      }
+      case 'chakra_cleave':
+      case 'moon_fang': {
+        this.projectiles.push({
+          ...hitPool('pierce', 7),
+          shape: 'wave',
+          radius: pet.skillKind === 'chakra_cleave' ? 40 : 32,
+          vx: Math.cos(angle) * 580,
+          vy: Math.sin(angle) * 580,
+        });
+        break;
+      }
+      case 'dharma_lightning':
+      case 'chain_bolt': {
+        if (nearest) {
+          this.damageEnemy(nearest, dmg, true, 120, nearest.x - this.petX, nearest.y - this.petY);
+          this.triggerChainLightning(nearest, Math.round(dmg * 0.72), pet.accentColor);
+          if (pet.skillKind === 'dharma_lightning') {
+            this.spawnBurst(nearest.x, nearest.y, '#fde047', 14, 'spark');
+          }
+        }
+        break;
+      }
+      case 'heal_pulse':
+      case 'herb_heal': {
+        const healAmt = Math.round(this.pStats.maxHp * (pet.skillKind === 'heal_pulse' ? 0.06 : 0.035));
+        this.pHp = Math.min(this.pStats.maxHp, this.pHp + healAmt);
+        this.addFloatingText(this.px, this.py - 28, `+${healAmt} HP`, '#6ee7b7', 1.05, false);
+        this.spawnBurst(this.px, this.py, '#4ade80', 12, 'spark');
+        if (pet.skillKind === 'heal_pulse') {
+          const r = 135;
+          this.forEachEnemyInRect(this.px - r, this.py - r, this.px + r, this.py + r, (e) => {
+            const dx = e.x - this.px;
+            const dy = e.y - this.py;
+            if (dx * dx + dy * dy <= r * r) this.damageEnemy(e, dmg, false, 300, dx, dy);
+          });
+        }
+        break;
+      }
+      case 'spirit_vortex': {
+        const r = 175;
+        this.slashes.push({
+          x: aimX,
+          y: aimY,
+          angle: 0,
+          arc: Math.PI * 2,
+          radius: r * 0.7,
+          life: 0.34,
+          maxLife: 0.34,
+          color: '#a855f7',
+          trailColor: '#fde047',
+          kind: 'mandala_burst',
+          intensity: 1,
+        });
+        this.forEachEnemyInRect(aimX - r, aimY - r, aimX + r, aimY + r, (e) => {
+          const dx = aimX - e.x;
+          const dy = aimY - e.y;
+          const dSq = dx * dx + dy * dy;
+          if (dSq <= r * r && dSq > 16) {
+            const d = Math.sqrt(dSq);
+            if (!e.isBoss) {
+              e.vx += (dx / d) * 240;
+              e.vy += (dy / d) * 240;
+            }
+            this.damageEnemy(e, dmg, false, 40, -dx, -dy);
+          }
+        });
+        break;
+      }
+      case 'foxfire_volley':
+      case 'star_barrage': {
+        for (let k = -1; k <= 1; k++) {
+          const a = angle + k * 0.24;
+          this.projectiles.push({
+            ...hitPool(pet.skillKind === 'foxfire_volley' ? 'homing' : 'none', 1),
+            angle: a,
+            vx: Math.cos(a) * 440,
+            vy: Math.sin(a) * 440,
+            radius: 10,
+            damage: Math.round(dmg * 0.65),
+          });
+        }
+        break;
+      }
+      case 'wind_feather': {
+        for (let k = -1; k <= 1; k += 2) {
+          const a = angle + k * 0.14;
+          this.projectiles.push({
+            ...hitPool('pierce', 3),
+            angle: a,
+            vx: Math.cos(a) * 600,
+            vy: Math.sin(a) * 600,
+            radius: 11,
+            damage: Math.round(dmg * 0.78),
+          });
+        }
+        break;
+      }
+      case 'frost_lance': {
+        this.projectiles.push({ ...hitPool('freeze', 3), radius: 13 });
+        break;
+      }
+      case 'ember_orb': {
+        this.projectiles.push({ ...hitPool('nova', 2), radius: 14 });
+        break;
+      }
+      case 'arcane_orb': {
+        this.projectiles.push({ ...hitPool('homing', 2), radius: 12 });
+        break;
+      }
+      case 'saw_dash': {
+        this.slashes.push({
+          x: aimX,
+          y: aimY,
+          angle,
+          arc: 0,
+          radius: 42,
+          life: 0.18,
+          maxLife: 0.18,
+          color: '#fb923c',
+          trailColor: '#fde047',
+          kind: 'hit_mark',
+        });
+        if (nearest) this.damageEnemy(nearest, dmg, true, 160, nearest.x - this.petX, nearest.y - this.petY);
+        break;
+      }
+      case 'bubble_burst':
+      case 'gem_beam': {
+        this.projectiles.push({ ...hitPool('pierce', 2), radius: pet.skillKind === 'bubble_burst' ? 14 : 10 });
+        break;
+      }
+    }
   }
 
   public addCurse() {
@@ -2539,6 +2995,7 @@ export class YokaiGameEngine {
     }
 
     this.updatePlayer(dt);
+    this.updatePet(dt);
     this.updateUltimateWaves(dt);
     this.updateActiveSkills(dt);
     this.updatePendingImpacts(dt);
@@ -4530,6 +4987,16 @@ export class YokaiGameEngine {
       }
 
       this.saveDirty = false;
+      // 14% exciting bonus chance for Boss kills to unlock a locked anime pet!
+      if (Math.random() < 0.14) {
+        const lockedPets = PETS.filter((p) => !this.save.unlockedPets.includes(p.id));
+        if (lockedPets.length > 0) {
+          const dropPet = lockedPets[Math.floor(Math.random() * lockedPets.length)];
+          this.save.unlockedPets.push(dropPet.id);
+          this.save.petLevels[dropPet.id] = 1;
+          this.addFloatingText(e.x, e.y - 46, `PET BARU: ${dropPet.name}!`, '#fde047', 1.38, true);
+        }
+      }
       persistSave(this.save);
       this.onSaveUpdate({ ...this.save });
 
@@ -5777,6 +6244,16 @@ export class YokaiGameEngine {
       newBestScore: this.newBestScore,
       newBestStage: this.newBestStage,
       newBestCombo: this.newBestCombo,
+      equippedPetId: this.save.equippedPet,
+      petName: getPetById(this.save.equippedPet)?.name ?? null,
+      petRarity: getPetById(this.save.equippedPet)?.rarity ?? null,
+      petColor: getPetById(this.save.equippedPet)?.primaryColor ?? null,
+      petCooldownRatio: (() => {
+        const pet = getPetById(this.save.equippedPet);
+        if (!pet) return 0;
+        const cd = getPetCooldownAtLevel(pet, this.save.petLevels[pet.id] ?? 1);
+        return Math.max(0, Math.min(1, 1 - this.petTimer / Math.max(0.2, cd)));
+      })(),
       activeSlot: this.activeSlot,
       equippedSlots: [...this.save.equippedSlots],
       activeSkills: hudSkills,
@@ -6541,16 +7018,17 @@ export class YokaiGameEngine {
     const list = this.drawList;
     const pool = this.drawListPool;
     let count = 0;
-    const pushItem = (y: number, prop: WorldProp | null, enemy: EnemyEntity | null, isPlayer: boolean) => {
+    const pushItem = (y: number, prop: WorldProp | null, enemy: EnemyEntity | null, isPlayer: boolean, isPet = false) => {
       let slot = pool[count];
       if (!slot) {
-        slot = { y, prop, enemy, isPlayer };
+        slot = { y, prop, enemy, isPlayer, isPet };
         pool[count] = slot;
       } else {
         slot.y = y;
         slot.prop = prop;
         slot.enemy = enemy;
         slot.isPlayer = isPlayer;
+        slot.isPet = isPet;
       }
       list[count] = slot;
       count++;
@@ -6580,9 +7058,12 @@ export class YokaiGameEngine {
       pushItem(e.y, null, e, false);
     }
 
-    // Player Hunter (Akari)
+    // Player Hunter (Akari) & Equipped Anime Pet Companion!
     if (this.phase !== 'title') {
       pushItem(this.py, null, null, true);
+      if (this.save.equippedPet) {
+        pushItem(this.petY, null, null, false, true);
+      }
     }
 
     list.length = count;
@@ -6591,6 +7072,11 @@ export class YokaiGameEngine {
       const item = list[i];
       if (item.isPlayer) {
         this.drawPlayer(ctx);
+      } else if (item.isPet) {
+        const pet = getPetById(this.save.equippedPet);
+        if (pet) {
+          drawPet(ctx, pet, this.petX, this.petY, this.psychicTime, this.petFacing, this.petAttackPulse);
+        }
       } else if (item.enemy) {
         this.drawEnemy(ctx, item.enemy);
       } else if (item.prop) {

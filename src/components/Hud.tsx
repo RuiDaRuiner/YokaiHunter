@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { BookOpen, Flame, Pause, Repeat, Shield, Skull, Swords, Volume2, VolumeX } from 'lucide-react';
 import { BIOME_LABELS, WEATHER_LABELS, getCharacterById, getSkillById, getWeaponById } from '../game/catalog';
+import { drawPetIconDataUrl, getPetById } from '../game/pets';
 import { drawSkillIconDataUrl, drawWeaponIconDataUrl } from '../game/sprites';
 import type { HudSnapshot, PersistentSave } from '../game/types';
 
@@ -70,6 +71,8 @@ export function Hud({
   const xpRatio = Math.max(0, Math.min(1, hud.xp / Math.max(1, hud.xpToNext)));
   const biome = BIOME_LABELS[hud.biome];
   const char = getCharacterById(hud.characterId);
+  const activePet = useMemo(() => getPetById(hud.equippedPetId), [hud.equippedPetId]);
+  const activePetIcon = useMemo(() => (activePet ? drawPetIconDataUrl(activePet) : ''), [activePet]);
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none">
@@ -137,6 +140,32 @@ export function Hud({
           <span aria-hidden="true">·</span>
           <span>{WEATHER_LABELS[hud.weather]}</span>
         </div>
+
+        {/* Compact Active Pet Companion Badge */}
+        {activePet && (
+          <div className="hidden sm:flex items-center gap-2 bg-[#0d1018]/85 border border-[#d4a65a]/40 p-1.5 w-[205px]">
+            <div
+              className="w-9 h-9 shrink-0 bg-[#090b12] border overflow-hidden"
+              style={{ borderColor: activePet.primaryColor }}
+            >
+              <img src={activePetIcon} alt={activePet.name} className="w-9 h-9" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-[10px] font-display font-bold truncate" style={{ color: activePet.accentColor }}>
+                {activePet.name}
+              </div>
+              <div className="h-1 bg-[#161c2c] mt-1 overflow-hidden">
+                <div
+                  className="h-full origin-left will-change-transform"
+                  style={{
+                    transform: `scaleX(${Math.max(0, Math.min(1, hud.petCooldownRatio))})`,
+                    backgroundColor: activePet.primaryColor,
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        )}
 
         {hud.combo >= 3 && (
           <div className="px-1 flex flex-col gap-0.5 hud-text-shadow max-w-[155px]">

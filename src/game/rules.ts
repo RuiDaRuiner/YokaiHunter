@@ -10,6 +10,7 @@ import {
   getCharacterById,
   getSkillById,
 } from './catalog';
+import { PETS, getPetById } from './pets';
 import type {
   ActiveSkillDef,
   ActiveSkillInstance,
@@ -62,6 +63,10 @@ export function createDefaultSave(): PersistentSave {
     metaLevels: {},
     discoveredGhosts: {},
     defeatedBosses: {},
+    unlockedPets: ['slime_aqua'],
+    equippedPet: 'slime_aqua',
+    petLevels: { slime_aqua: 1 },
+    petPity: 0,
     muted: false,
   };
 }
@@ -124,6 +129,21 @@ export function loadSave(): PersistentSave {
         parsed.defeatedBosses && typeof parsed.defeatedBosses === 'object'
           ? parsed.defeatedBosses
           : {},
+      unlockedPets:
+        Array.isArray(parsed.unlockedPets) && parsed.unlockedPets.length > 0
+          ? parsed.unlockedPets.filter((id) => PETS.some((p) => p.id === id))
+          : def.unlockedPets,
+      equippedPet:
+        parsed.equippedPet === null
+          ? null
+          : typeof parsed.equippedPet === 'string' && PETS.some((p) => p.id === parsed.equippedPet)
+          ? parsed.equippedPet
+          : def.equippedPet,
+      petLevels:
+        parsed.petLevels && typeof parsed.petLevels === 'object'
+          ? parsed.petLevels
+          : def.petLevels,
+      petPity: typeof parsed.petPity === 'number' ? Math.max(0, Math.floor(parsed.petPity)) : 0,
       muted: Boolean(parsed.muted),
     };
   } catch {
@@ -239,23 +259,31 @@ export function computePlayerStatsFromSave(
   const spi = save.metaLevels.meta_spirit ?? 0;
   const proj = save.metaLevels.meta_proj ?? 0;
 
+  const pet = getPetById(save.equippedPet);
+  const petLvl = pet ? Math.max(1, Math.min(10, save.petLevels[pet.id] ?? 1)) : 1;
+  const petScale = 1 + (petLvl - 1) * 0.08;
+  const pp = pet?.passives;
+
+  const baseMaxHp = 120 + vit * 24 + char.maxHpBonus;
+  const maxHp = Math.round(baseMaxHp * (1 + (pp?.maxHpPct ?? 0) * petScale));
+
   return {
-    damageMult: (1 + pwr * 0.12) * char.damageMult,
-    attackSpeedMult: (1 + agi * 0.05) / char.cooldownMult,
-    areaMult: (1 + area * 0.06) * char.areaMult,
-    critChance: 0.04 + crt * 0.03,
-    critMult: crt * 0.14,
-    maxHp: 120 + vit * 24 + char.maxHpBonus,
-    moveSpeed: 222 * (1 + agi * 0.04) * char.speedMult,
-    magnetRange: 132,
+    damageMult: (1 + pwr * 0.12 + (pp?.damagePct ?? 0) * petScale) * char.damageMult,
+    attackSpeedMult: (1 + agi * 0.05 + (pp?.atkSpeedPct ?? 0) * petScale) / char.cooldownMult,
+    areaMult: (1 + area * 0.06 + (pp?.areaPct ?? 0) * petScale) * char.areaMult,
+    critChance: Math.min(0.75, 0.04 + crt * 0.03 + (pp?.critChance ?? 0) * petScale),
+    critMult: crt * 0.14 + (pp?.critMult ?? 0) * petScale,
+    maxHp,
+    moveSpeed: 222 * (1 + agi * 0.04 + (pp?.moveSpeedPct ?? 0) * petScale) * char.speedMult,
+    magnetRange: 132 + Math.round((pp?.magnetRange ?? 0) * petScale),
     dashCooldown: 0.96,
-    spiritRegen: 7 + spi * 3,
+    spiritRegen: 7 + spi * 3 + (pp?.spiritRegen ?? 0) * petScale,
     bonusProjectiles: proj + char.bonusProjectiles,
-    hpRegen: 0.6,
-    armorPct: 0,
-    coinMult: 1 + frt * 0.18,
-    xpMult: 1,
-    luckPct: 0,
+    hpRegen: 0.6 + (pp?.hpRegen ?? 0) * petScale,
+    armorPct: Math.min(0.45, (pp?.armorPct ?? 0) * petScale),
+    coinMult: 1 + frt * 0.18 + (pp?.coinMult ?? 0) * petScale,
+    xpMult: 1 + (pp?.xpMult ?? 0) * petScale,
+    luckPct: (pp?.luckPct ?? 0) * petScale,
   };
 }
 

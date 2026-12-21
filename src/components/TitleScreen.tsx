@@ -1,5 +1,7 @@
+import { useMemo } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { CHARACTERS, STAGES, ULTIMATES, WEATHER_LABELS } from '../game/catalog';
+import { drawPetIconDataUrl, getPetById } from '../game/pets';
 import type { CharacterId, UltimateId } from '../game/types';
 
 interface TitleScreenProps {
@@ -8,6 +10,8 @@ interface TitleScreenProps {
   bestStage?: number;
   discoveredGhosts: number;
   defeatedBosses: number;
+  equippedPetId?: string | null;
+  unlockedPetsCount?: number;
   selectedCharacter: CharacterId;
   selectedStage: number;
   selectedUltimate: UltimateId;
@@ -27,6 +31,8 @@ export function TitleScreen({
   bestStage = 1,
   discoveredGhosts,
   defeatedBosses,
+  equippedPetId = null,
+  unlockedPetsCount = 1,
   selectedStage,
   selectedUltimate,
   clearedStages,
@@ -39,6 +45,8 @@ export function TitleScreen({
 }: TitleScreenProps) {
   const akari = CHARACTERS[0];
   const clearedCount = Object.keys(clearedStages).length;
+  const activePet = useMemo(() => getPetById(equippedPetId), [equippedPetId]);
+  const activePetIcon = useMemo(() => (activePet ? drawPetIconDataUrl(activePet) : ''), [activePet]);
 
   return (
     <div
@@ -68,6 +76,7 @@ export function TitleScreen({
         {bestScore > 0 && <span>TERBAIK {bestScore.toLocaleString('id-ID')}</span>}
         <span>YOKAI {discoveredGhosts}/80</span>
         <span>BOS {defeatedBosses}/20</span>
+        <span>PET {unlockedPetsCount}/20</span>
         <span>STAGE {clearedCount}/5</span>
       </div>
 
@@ -141,7 +150,7 @@ export function TitleScreen({
               onClick={onOpenArmory}
               className="px-4 py-3 text-xs sm:text-sm font-semibold text-[#f3efe6] bg-[#161a26]/95 hover:bg-[#22283a] border border-[#d4a65a]/55 cursor-pointer whitespace-nowrap transition-colors"
             >
-              Senjata (36)
+              Senjata &amp; Pet (20)
             </button>
             <button
               type="button"
@@ -193,6 +202,18 @@ export function TitleScreen({
                 {akari.signatureLabel} · DMG×{akari.damageMult.toFixed(2)} · AREA×{akari.areaMult.toFixed(2)}
               </div>
             </div>
+            {activePet && (
+              <div
+                className="w-14 shrink-0 flex flex-col items-center gap-0.5 border bg-[#090b12]/90 p-1"
+                style={{ borderColor: activePet.primaryColor }}
+                title={`${activePet.name} — ${activePet.passiveSummary}`}
+              >
+                <img src={activePetIcon} alt={activePet.name} className="w-11 h-11" />
+                <span className="text-[8px] font-mono-num text-[#fde68a] truncate w-full text-center">
+                  {activePet.name.split(' ')[0]}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Selectable Anime Ultimates */}
@@ -292,7 +313,7 @@ export function TitleScreen({
       <div className="relative flex flex-wrap items-center justify-between gap-2 sm:gap-3 text-[10px] sm:text-[11px] text-[#dfd5c2]/80 hud-text-shadow pt-3">
         <span className="hidden sm:inline">WASD Gerak · Auto-Attack [R] · Space Dash · Q Ulti · U Ganti Ulti · C Kutuk · 1-5 Senjata · G Bos</span>
         <span className="sm:hidden">Joystick Kiri Gerak · Auto-Attack Aktif · Tombol Kanan Dash &amp; Ult</span>
-        <span>Endless · 5 Ulti Anime · 18 Skill Evolusi · 36 Senjata · 80 Yokai · 20 Bos</span>
+        <span>Endless · 20 Pet Anime · 5 Ulti · 18 Skill · 36 Senjata · 80 Yokai · 20 Bos</span>
       </div>
     </div>
   );

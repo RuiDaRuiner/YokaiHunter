@@ -202,3 +202,36 @@ test('endless threat scaling and personal best save defaults work cleanly', asyn
   assert.equal(tMax.label, 'MUSTAHIL');
 });
 
+test('pet catalog contains 20 unique anime pets with giant Mythic Kyubi and Wyvern', async () => {
+  const { PETS, getPetById, rollPetGacha, getPetDamageAtLevel } = await import('./pets');
+  assert.equal(PETS.length, 20);
+  assert.equal(new Set(PETS.map((p) => p.id)).size, 20);
+  assert.equal(new Set(PETS.map((p) => p.name)).size, 20);
+
+  const kyubi = getPetById('kyubi_kurama')!;
+  assert.equal(kyubi.rarity, 'mythic');
+  assert.ok(kyubi.scale >= 2.2, 'Kyubi must be gigantic');
+
+  const wyvern = getPetById('wyvern_bahamut')!;
+  assert.equal(wyvern.rarity, 'legendary');
+  assert.ok(wyvern.scale >= 2.0, 'Wyvern must be huge');
+  assert.ok(getPetDamageAtLevel(kyubi, 5) > getPetDamageAtLevel(kyubi, 1));
+
+  // Verify Mythic pity guarantee at 19
+  const pityPull = rollPetGacha(19, () => 0.99);
+  assert.equal(pityPull.pet.rarity, 'mythic');
+  assert.equal(pityPull.nextPity, 0);
+
+  // Verify equipped pet passives increase player stats
+  const baseSave = createDefaultSave();
+  const baseStats = computePlayerStatsFromSave({ ...baseSave, equippedPet: null });
+  const kyubiStats = computePlayerStatsFromSave({
+    ...baseSave,
+    unlockedPets: [...baseSave.unlockedPets, 'kyubi_kurama'],
+    equippedPet: 'kyubi_kurama',
+    petLevels: { ...baseSave.petLevels, kyubi_kurama: 1 },
+  });
+  assert.ok(kyubiStats.damageMult > baseStats.damageMult);
+  assert.ok(kyubiStats.spiritRegen > baseStats.spiritRegen);
+});
+

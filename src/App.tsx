@@ -99,6 +99,8 @@ export default function App() {
           bestStage={save.bestStage}
           discoveredGhosts={Object.keys(save.discoveredGhosts).length}
           defeatedBosses={Object.keys(save.defeatedBosses).length}
+          equippedPetId={save.equippedPet}
+          unlockedPetsCount={save.unlockedPets.length}
           selectedCharacter={save.selectedCharacter}
           selectedStage={save.selectedStage}
           selectedUltimate={save.selectedUltimate}
@@ -180,6 +182,10 @@ export default function App() {
           onEquipWeapon={(id) => engineRef.current?.equipWeapon(id)}
           onSelectUltimate={(ultId) => engineRef.current?.setUltimate(ultId)}
           onBuyMeta={(id) => engineRef.current?.buyMetaUpgrade(id)}
+          onUnlockPet={(id) => engineRef.current?.unlockPet(id)}
+          onUpgradePet={(id) => engineRef.current?.upgradePet(id)}
+          onEquipPet={(id) => engineRef.current?.equipPet(id)}
+          onSummonPetGacha={() => engineRef.current?.summonPetGacha() ?? null}
         />
       )}
 

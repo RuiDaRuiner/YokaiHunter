@@ -423,7 +423,97 @@ export interface PersistentSave {
   metaLevels: Record<string, number>; // permanent upgrades
   discoveredGhosts: Record<string, number>;
   defeatedBosses: Record<string, number>;
+  unlockedPets: string[];
+  equippedPet: string | null;
+  petLevels: Record<string, number>; // 1..10
+  petPity: number; // guaranteed high-rarity pity counter
   muted: boolean;
+}
+
+export type PetArchetype =
+  | 'kyubi'
+  | 'wyvern'
+  | 'dragon'
+  | 'phoenix'
+  | 'susanoo'
+  | 'wolf'
+  | 'wheel'
+  | 'thunder_cat'
+  | 'flame_sprite'
+  | 'forest_totem'
+  | 'kitsune_mini'
+  | 'noface'
+  | 'wing_cat'
+  | 'frost_spirit'
+  | 'saw_pup'
+  | 'witch_cat'
+  | 'tanuki'
+  | 'slime'
+  | 'soot'
+  | 'cloud';
+
+export type PetSkillKind =
+  | 'bijudama'
+  | 'dragon_breath'
+  | 'phoenix_nova'
+  | 'wyvern_meteor'
+  | 'chakra_cleave'
+  | 'moon_fang'
+  | 'dharma_lightning'
+  | 'chain_bolt'
+  | 'ember_orb'
+  | 'heal_pulse'
+  | 'foxfire_volley'
+  | 'spirit_vortex'
+  | 'wind_feather'
+  | 'frost_lance'
+  | 'saw_dash'
+  | 'arcane_orb'
+  | 'herb_heal'
+  | 'bubble_burst'
+  | 'star_barrage'
+  | 'gem_beam';
+
+export interface PetPassives {
+  damagePct?: number;
+  maxHpPct?: number;
+  hpRegen?: number;
+  moveSpeedPct?: number;
+  atkSpeedPct?: number;
+  critChance?: number;
+  critMult?: number;
+  areaPct?: number;
+  armorPct?: number;
+  spiritRegen?: number;
+  magnetRange?: number;
+  coinMult?: number;
+  xpMult?: number;
+  luckPct?: number;
+}
+
+export interface PetDef {
+  id: string;
+  index: number; // 1..20
+  name: string;
+  title: string;
+  inspiration: string;
+  rarity: Rarity;
+  archetype: PetArchetype;
+  skillKind: PetSkillKind;
+  skillName: string;
+  skillDesc: string;
+  baseDamage: number;
+  baseCooldown: number;
+  scale: number; // visual scale (Kyubi ~2.35, Wyvern ~2.05)
+  cost: number; // direct unlock cost in Magatama
+  primaryColor: string;
+  secondaryColor: string;
+  accentColor: string;
+  eyeColor: string;
+  passives: PetPassives;
+  passiveSummary: string;
+  hoverHeight: number;
+  followDist: number;
 }
 
 export interface BossHudState {
@@ -526,6 +616,11 @@ export interface HudSnapshot {
   newBestScore: boolean;
   newBestStage: boolean;
   newBestCombo: boolean;
+  equippedPetId: string | null;
+  petName: string | null;
+  petRarity: Rarity | null;
+  petColor: string | null;
+  petCooldownRatio: number;
   muted: boolean;
   bannerText: string | null;
   bannerSub: string | null;
