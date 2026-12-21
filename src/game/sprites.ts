@@ -262,7 +262,21 @@ export function createRoninSprite(frame: 0 | 1 | 2): HTMLCanvasElement {
   return c;
 }
 
-// Generic multi-family pixel-art yokai renderer (used for all 80 ghosts AND scaled up for 20 colossal bosses!)
+// Helper: create solid-tinted silhouette overlay sprite using source-in composite
+// Eliminates ugly rectangular hit-flash boxes during combat!
+function makeSilhouette(src: HTMLCanvasElement, tint: string): HTMLCanvasElement {
+  const c = makeCanvas(src.width, src.height);
+  const ctx = c.getContext('2d')!;
+  ctx.drawImage(src, 0, 0);
+  ctx.globalCompositeOperation = 'source-in';
+  ctx.fillStyle = tint;
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.globalCompositeOperation = 'source-over';
+  return c;
+}
+
+// High-detail pixel-art yokai renderer (36x36 ghosts, 72x72 colossal bosses!)
+// Distinct anatomy, layered shadows, rim lighting, floating accessories, weapons & expressive eyes per family!
 function drawYokaiBody(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -277,243 +291,461 @@ function drawYokaiBody(
   isBoss: boolean
 ) {
   const cx = Math.floor(w / 2);
-  const cy = Math.floor(h / 2);
-  const s = isBoss ? 2 : 1; // double detail thickness for colossal bosses
+  const cy = Math.floor(h / 2) + (isBoss ? 2 : 1);
+  const s = isBoss ? 2 : 1; // double resolution thickness for colossal bosses
 
-  // Optional divine/cursed halo ring behind head
+  // Back sacred/cursed halo ring behind head (ornate segmented glow for bosses & hallowed ghosts)
   if (flags.halo || isBoss) {
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = isBoss ? 2 : 1;
+    ctx.strokeStyle = isBoss ? secondary : accent;
+    ctx.lineWidth = isBoss ? 3 : 1.5;
     ctx.beginPath();
-    ctx.arc(cx, cy - 2 * s, 9 * s, 0, Math.PI * 2);
+    ctx.arc(cx, cy - 3 * s, 11 * s, 0, Math.PI * 2);
     ctx.stroke();
-    if (isBoss) {
-      for (let i = 0; i < 8; i++) {
-        const a = (i / 8) * Math.PI * 2;
-        px(ctx, cx + Math.cos(a) * 19 - 1, cy - 4 + Math.sin(a) * 19 - 1, '#fef08a', 2, 2);
+
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = isBoss ? 1.5 : 1;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 3 * s, 10 * s, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const spokes = isBoss ? 10 : 6;
+    for (let i = 0; i < spokes; i++) {
+      const a = (i / spokes) * Math.PI * 2 - Math.PI * 0.5;
+      const rr = (isBoss ? 12.5 : 11.5) * s;
+      px(ctx, cx + Math.cos(a) * rr - (isBoss ? 1 : 0.5), cy - 3 * s + Math.sin(a) * rr - (isBoss ? 1 : 0.5), i % 2 === 0 ? '#fef08a' : accent, isBoss ? 3 : 1, isBoss ? 3 : 1);
+    }
+  }
+
+  // Sweeping feathered/layered wings for winged families
+  if (flags.wings || family === 'tengu' || family === 'crane' || family === 'moth') {
+    for (const side of [-1, 1]) {
+      // Dark outer flight feathers
+      px(ctx, cx + side * 6 * s - (side < 0 ? 7 * s : 0), cy - 5 * s, secondary, 7 * s, 4 * s);
+      px(ctx, cx + side * 8 * s - (side < 0 ? 7 * s : 0), cy - 8 * s, secondary, 7 * s, 4 * s);
+      // Primary wing mantle
+      px(ctx, cx + side * 6 * s - (side < 0 ? 6 * s : 0), cy - 6 * s, primary, 6 * s, 3 * s);
+      px(ctx, cx + side * 9 * s - (side < 0 ? 5 * s : 0), cy - 9 * s, primary, 5 * s, 3 * s);
+      // Luminous feather tips & eyespots
+      px(ctx, cx + side * 12 * s - (side < 0 ? 3 * s : 0), cy - 9 * s, accent, 3 * s, 2 * s);
+      px(ctx, cx + side * 10 * s - (side < 0 ? 3 * s : 0), cy - 4 * s, accent, 3 * s, 1 * s);
+      px(ctx, cx + side * 7 * s - (side < 0 ? 3 * s : 0), cy - 2 * s, primary, 3 * s, 2 * s);
+      if (family === 'moth') {
+        px(ctx, cx + side * 10 * s - (side < 0 ? 2 * s : 0), cy - 6 * s, '#0f172a', 2 * s, 2 * s);
+        px(ctx, cx + side * 10 * s - (side < 0 ? 1 * s : 0), cy - 6 * s, eye, 1 * s, 1 * s);
+      }
+      if (isBoss) {
+        // Extra layered lower pinion tips on colossal bosses
+        px(ctx, cx + side * 14 * s - (side < 0 ? 3 * s : 0), cy - 7 * s, '#fef08a', 3 * s, 2 * s);
       }
     }
   }
 
-  // Optional wings
-  if (flags.wings || family === 'tengu' || family === 'crane' || family === 'moth') {
-    px(ctx, cx - 10 * s, cy - 4 * s, secondary, 5 * s, 3 * s);
-    px(ctx, cx - 11 * s, cy - 6 * s, primary, 4 * s, 2 * s);
-    px(ctx, cx - 9 * s, cy - 1 * s, accent, 4 * s, 2 * s);
-
-    px(ctx, cx + 5 * s, cy - 4 * s, secondary, 5 * s, 3 * s);
-    px(ctx, cx + 7 * s, cy - 6 * s, primary, 4 * s, 2 * s);
-    px(ctx, cx + 5 * s, cy - 1 * s, accent, 4 * s, 2 * s);
-  }
-
-  // Optional flowing tail(s)
+  // Flowing tail(s) with luminous flame tips (Boss Kitsune fans out 7 grand tails!)
   if (flags.tail || family === 'kitsune' || family === 'serpent') {
-    const tailCount = isBoss && family === 'kitsune' ? 5 : flags.tail ? 2 : 1;
+    const tailCount = isBoss && family === 'kitsune' ? 7 : family === 'kitsune' ? 3 : flags.tail ? 2 : 1;
     for (let t = 0; t < tailCount; t++) {
-      const spread = (t - (tailCount - 1) / 2) * 3 * s;
-      px(ctx, cx + spread + 3 * s, cy + 2 * s, primary, 3 * s, 5 * s);
-      px(ctx, cx + spread + 4 * s, cy + 1 * s, accent, 2 * s, 2 * s);
+      const f = tailCount === 1 ? 0 : t / (tailCount - 1) - 0.5;
+      const spreadX = Math.round(f * (isBoss ? 18 : 10)) * s;
+      const spreadY = Math.round(Math.abs(f) * 3) * s;
+      const baseX = cx + (spreadX === 0 ? 5 * s : spreadX);
+      px(ctx, baseX - 1 * s, cy + 2 * s - spreadY, secondary, 3 * s, 6 * s);
+      px(ctx, baseX - 1 * s, cy - 1 * s - spreadY, primary, 3 * s, 6 * s);
+      px(ctx, baseX, cy - 3 * s - spreadY, accent, 2 * s, 3 * s);
+      px(ctx, baseX, cy - 4 * s - spreadY, '#fef9c3', 1 * s, 2 * s);
     }
   }
 
-  // Distinct family silhouette!
+  // Distinct high-detail family anatomy!
   switch (family) {
     case 'wisp': {
-      px(ctx, cx - 4 * s, cy - 2 * s, primary, 8 * s, 7 * s);
-      px(ctx, cx - 3 * s, cy - 5 * s, primary, 6 * s, 4 * s);
-      px(ctx, cx - 1 * s, cy - 8 * s, accent, 3 * s, 4 * s);
-      px(ctx, cx - 3 * s, cy + 5 * s, secondary, 6 * s, 2 * s);
-      px(ctx, cx - 2 * s, cy - 1 * s, accent, 4 * s, 3 * s);
+      // Layered rising spirit flame with hollow ghostly grin & orbiting embers
+      px(ctx, cx - 6 * s, cy - 1 * s, secondary, 12 * s, 8 * s);
+      px(ctx, cx - 5 * s, cy - 4 * s, primary, 10 * s, 9 * s);
+      px(ctx, cx - 4 * s, cy - 8 * s, primary, 8 * s, 5 * s);
+      px(ctx, cx - 2 * s, cy - 11 * s, accent, 4 * s, 5 * s);
+      px(ctx, cx - 1 * s, cy - 13 * s, '#ffffff', 2 * s, 3 * s);
+      // Swirling flame rim highlight
+      px(ctx, cx - 4 * s, cy - 3 * s, accent, 2 * s, 4 * s);
+      px(ctx, cx + 2 * s, cy - 5 * s, '#ffffff', 2 * s, 3 * s);
+      // Inner translucent spirit core & tapered tail wisps
+      px(ctx, cx - 3 * s, cy + 5 * s, primary, 6 * s, 3 * s);
+      px(ctx, cx - 2 * s, cy + 8 * s, secondary, 4 * s, 2 * s);
+      px(ctx, cx - 1 * s, cy + 10 * s, accent, 2 * s, 2 * s);
+      // Floating mini sparks
+      px(ctx, cx - 9 * s, cy - 5 * s, accent, 2 * s, 2 * s);
+      px(ctx, cx + 8 * s, cy - 3 * s, '#fef08a', 2 * s, 2 * s);
       break;
     }
     case 'umbrella': {
-      // Classic Karakasa umbrella monster
-      px(ctx, cx - 7 * s, cy - 6 * s, primary, 14 * s, 5 * s);
-      px(ctx, cx - 5 * s, cy - 8 * s, secondary, 10 * s, 2 * s);
-      px(ctx, cx - 2 * s, cy - 9 * s, accent, 4 * s, 2 * s);
-      // Striped ribs
-      px(ctx, cx - 4 * s, cy - 6 * s, accent, 1 * s, 5 * s);
-      px(ctx, cx + 3 * s, cy - 6 * s, accent, 1 * s, 5 * s);
-      // Wooden handle leg & sandal
-      px(ctx, cx - 1 * s, cy - 1 * s, '#92400e', 2 * s, 8 * s);
-      px(ctx, cx - 2 * s, cy + 7 * s, '#fbbf24', 5 * s, 2 * s);
-      // Tongue sticking out
-      px(ctx, cx - 2 * s, cy + 1 * s, '#f43f5e', 4 * s, 2 * s);
+      // Classic Karakasa with ribbed curved canopy, brass finial, talisman charm, curling tongue & geta sandal
+      px(ctx, cx - 9 * s, cy - 5 * s, secondary, 18 * s, 4 * s);
+      px(ctx, cx - 8 * s, cy - 8 * s, primary, 16 * s, 6 * s);
+      px(ctx, cx - 6 * s, cy - 10 * s, primary, 12 * s, 3 * s);
+      px(ctx, cx - 3 * s, cy - 12 * s, '#fbbf24', 6 * s, 2 * s); // gold top cap
+      px(ctx, cx - 1 * s, cy - 13 * s, '#fef08a', 2 * s, 2 * s);
+      // Alternating umbrella ribs & highlight
+      px(ctx, cx - 6 * s, cy - 8 * s, accent, 1 * s, 7 * s);
+      px(ctx, cx + 5 * s, cy - 8 * s, accent, 1 * s, 7 * s);
+      px(ctx, cx - 3 * s, cy - 9 * s, '#ffffff', 2 * s, 2 * s);
+      // Dangling charm ribbon
+      px(ctx, cx - 8 * s, cy - 1 * s, '#fef3c7', 2 * s, 5 * s);
+      px(ctx, cx - 8 * s, cy + 1 * s, '#ef4444', 2 * s, 1 * s);
+      // Lacquered bamboo handle leg + single wooden geta sandal
+      px(ctx, cx - 1 * s, cy - 1 * s, '#78350f', 3 * s, 9 * s);
+      px(ctx, cx, cy - 1 * s, '#b45309', 1 * s, 8 * s);
+      px(ctx, cx - 4 * s, cy + 8 * s, '#92400e', 8 * s, 2 * s);
+      px(ctx, cx - 3 * s, cy + 10 * s, '#fbbf24', 2 * s, 2 * s);
+      px(ctx, cx + 2 * s, cy + 10 * s, '#fbbf24', 2 * s, 2 * s);
+      // Expressive gaping mouth & curling crimson tongue
+      px(ctx, cx - 4 * s, cy, '#1e1b2e', 8 * s, 3 * s);
+      px(ctx, cx - 2 * s, cy + 1 * s, '#f43f5e', 5 * s, 4 * s);
+      px(ctx, cx - 1 * s, cy + 2 * s, '#fda4af', 2 * s, 2 * s);
       break;
     }
     case 'lantern': {
-      px(ctx, cx - 5 * s, cy - 5 * s, primary, 10 * s, 10 * s);
-      px(ctx, cx - 4 * s, cy - 7 * s, secondary, 8 * s, 2 * s);
-      px(ctx, cx - 4 * s, cy + 5 * s, secondary, 8 * s, 2 * s);
-      // Horizontal paper lantern ribs
-      px(ctx, cx - 5 * s, cy - 2 * s, secondary, 10 * s, 1 * s);
-      px(ctx, cx - 5 * s, cy + 2 * s, secondary, 10 * s, 1 * s);
-      // Glowing mouth slit
-      px(ctx, cx - 3 * s, cy + 1 * s, accent, 6 * s, 2 * s);
+      // Ornate Chochin lantern with top iron ring, ribbed parchment, blazing grin & gold tassels
+      px(ctx, cx - 2 * s, cy - 11 * s, '#64748b', 4 * s, 2 * s); // bail handle
+      px(ctx, cx - 5 * s, cy - 9 * s, '#1e293b', 10 * s, 2 * s); // top collar
+      px(ctx, cx - 7 * s, cy - 7 * s, secondary, 14 * s, 14 * s);
+      px(ctx, cx - 6 * s, cy - 7 * s, primary, 12 * s, 13 * s);
+      px(ctx, cx - 4 * s, cy - 6 * s, accent, 4 * s, 10 * s); // internal candle sheen
+      px(ctx, cx - 5 * s, cy + 6 * s, '#1e293b', 10 * s, 2 * s); // bottom collar
+      // Horizontal bamboo ribs
+      px(ctx, cx - 7 * s, cy - 4 * s, secondary, 14 * s, 1 * s);
+      px(ctx, cx - 7 * s, cy + 1 * s, secondary, 14 * s, 1 * s);
+      px(ctx, cx - 7 * s, cy + 4 * s, secondary, 14 * s, 1 * s);
+      // Glowing jagged lantern mouth
+      px(ctx, cx - 4 * s, cy + 1 * s, '#0f172a', 8 * s, 3 * s);
+      px(ctx, cx - 3 * s, cy + 2 * s, '#fef08a', 6 * s, 2 * s);
+      px(ctx, cx - 2 * s, cy + 1 * s, '#f43f5e', 1 * s, 1 * s);
+      px(ctx, cx + 1 * s, cy + 1 * s, '#f43f5e', 1 * s, 1 * s);
+      // Swinging bottom tassel cord
+      px(ctx, cx - 1 * s, cy + 8 * s, '#e11d48', 2 * s, 3 * s);
+      px(ctx, cx - 2 * s, cy + 10 * s, '#fde047', 4 * s, 2 * s);
       break;
     }
     case 'oni': {
-      // Broad muscular demonic silhouette
-      px(ctx, cx - 6 * s, cy - 5 * s, primary, 12 * s, 11 * s);
-      px(ctx, cx - 7 * s, cy - 2 * s, secondary, 14 * s, 6 * s);
-      px(ctx, cx - 5 * s, cy + 4 * s, '#fbbf24', 10 * s, 2 * s); // tiger-pelt waist
-      // Heavy legs
-      px(ctx, cx - 5 * s, cy + 6 * s, secondary, 3 * s, 3 * s);
-      px(ctx, cx + 2 * s, cy + 6 * s, secondary, 3 * s, 3 * s);
-      // Kanabo iron club side silhouette
-      px(ctx, cx + 6 * s, cy - 6 * s, '#334155', 2 * s, 11 * s);
-      px(ctx, cx + 5 * s, cy - 4 * s, accent, 1 * s, 1 * s);
+      // Broad muscular demonic silhouette with wild mane, tiger-pelt loincloth, rope belt & spiked Kanabo club!
+      // Wild dark mane hair
+      px(ctx, cx - 8 * s, cy - 9 * s, secondary, 16 * s, 6 * s);
+      // Broad shoulders & torso
+      px(ctx, cx - 8 * s, cy - 4 * s, secondary, 16 * s, 9 * s);
+      px(ctx, cx - 7 * s, cy - 6 * s, primary, 14 * s, 11 * s);
+      // Chest/collar highlight musculature
+      px(ctx, cx - 5 * s, cy - 1 * s, accent, 4 * s, 2 * s);
+      px(ctx, cx + 1 * s, cy - 1 * s, accent, 4 * s, 2 * s);
+      // Braided shimenawa rope belt & tiger-pelt loincloth
+      px(ctx, cx - 6 * s, cy + 4 * s, '#f59e0b', 12 * s, 3 * s);
+      px(ctx, cx - 4 * s, cy + 5 * s, '#0f172a', 1 * s, 2 * s);
+      px(ctx, cx - 1 * s, cy + 5 * s, '#0f172a', 1 * s, 2 * s);
+      px(ctx, cx + 2 * s, cy + 5 * s, '#0f172a', 1 * s, 2 * s);
+      px(ctx, cx - 7 * s, cy + 4 * s, '#fef3c7', 14 * s, 1 * s);
+      // Heavy stomping legs & ankle wraps
+      px(ctx, cx - 6 * s, cy + 7 * s, secondary, 4 * s, 4 * s);
+      px(ctx, cx + 2 * s, cy + 7 * s, secondary, 4 * s, 4 * s);
+      px(ctx, cx - 6 * s, cy + 9 * s, '#f8fafc', 4 * s, 1 * s);
+      px(ctx, cx + 2 * s, cy + 9 * s, '#f8fafc', 4 * s, 1 * s);
+      // Massive spiked Kanabo iron club
+      px(ctx, cx + 7 * s, cy - 9 * s, '#1e293b', 4 * s, 14 * s);
+      px(ctx, cx + 8 * s, cy - 8 * s, '#64748b', 1 * s, 11 * s);
+      px(ctx, cx + 6 * s, cy - 7 * s, '#fde047', 1 * s, 2 * s);
+      px(ctx, cx + 11 * s, cy - 5 * s, '#fde047', 1 * s, 2 * s);
+      px(ctx, cx + 6 * s, cy - 2 * s, '#fde047', 1 * s, 2 * s);
+      // Tusks & grimace mouth
+      px(ctx, cx - 4 * s, cy, '#0f172a', 8 * s, 2 * s);
+      px(ctx, cx - 3 * s, cy, '#ffffff', 1 * s, 2 * s);
+      px(ctx, cx + 2 * s, cy, '#ffffff', 1 * s, 2 * s);
       break;
     }
     case 'kitsune': {
-      // Sleek fox ears & mask head
-      px(ctx, cx - 5 * s, cy - 8 * s, primary, 3 * s, 4 * s);
-      px(ctx, cx + 2 * s, cy - 8 * s, primary, 3 * s, 4 * s);
-      px(ctx, cx - 4 * s, cy - 7 * s, accent, 1 * s, 2 * s);
-      px(ctx, cx + 3 * s, cy - 7 * s, accent, 1 * s, 2 * s);
-      px(ctx, cx - 5 * s, cy - 4 * s, '#f8fafc', 10 * s, 6 * s); // fox mask face
-      // Shrine robe
-      px(ctx, cx - 4 * s, cy + 2 * s, secondary, 8 * s, 6 * s);
-      px(ctx, cx - 2 * s, cy + 2 * s, primary, 4 * s, 5 * s);
-      px(ctx, cx - 3 * s, cy + 1 * s, accent, 6 * s, 1 * s);
+      // Sculpted fox ears with cream inner fuzz, painted shrine mask, miko robe & floating foxfire orb
+      px(ctx, cx - 7 * s, cy - 11 * s, primary, 4 * s, 6 * s);
+      px(ctx, cx + 3 * s, cy - 11 * s, primary, 4 * s, 6 * s);
+      px(ctx, cx - 6 * s, cy - 9 * s, '#fef3c7', 2 * s, 3 * s);
+      px(ctx, cx + 4 * s, cy - 9 * s, '#fef3c7', 2 * s, 3 * s);
+      px(ctx, cx - 6 * s, cy - 11 * s, accent, 2 * s, 1 * s);
+      px(ctx, cx + 4 * s, cy - 11 * s, accent, 2 * s, 1 * s);
+      // Porcelain shrine fox mask
+      px(ctx, cx - 6 * s, cy - 6 * s, '#f8fafc', 12 * s, 7 * s);
+      px(ctx, cx - 5 * s, cy + 1 * s, '#e2e8f0', 10 * s, 2 * s);
+      // Vermilion kitsune cheek markings
+      px(ctx, cx - 5 * s, cy - 2 * s, '#e11d48', 2 * s, 1 * s);
+      px(ctx, cx + 3 * s, cy - 2 * s, '#e11d48', 2 * s, 1 * s);
+      px(ctx, cx - 1 * s, cy - 6 * s, '#e11d48', 2 * s, 2 * s);
+      // Layered shrine kimono with gold sash
+      px(ctx, cx - 6 * s, cy + 2 * s, secondary, 12 * s, 7 * s);
+      px(ctx, cx - 4 * s, cy + 2 * s, '#f8fafc', 8 * s, 6 * s);
+      px(ctx, cx - 2 * s, cy + 2 * s, primary, 4 * s, 7 * s);
+      px(ctx, cx - 5 * s, cy + 4 * s, '#fbbf24', 10 * s, 2 * s);
+      // Floating foxfire spirit bead
+      px(ctx, cx - 10 * s, cy - 1 * s, eye, 2 * s, 2 * s);
+      px(ctx, cx - 10 * s, cy - 2 * s, '#ffffff', 1 * s, 1 * s);
       break;
     }
     case 'samurai': {
-      // Kabuto horned helmet & layered armor
-      px(ctx, cx - 6 * s, cy - 7 * s, secondary, 12 * s, 4 * s);
-      px(ctx, cx - 4 * s, cy - 4 * s, primary, 8 * s, 5 * s);
-      px(ctx, cx - 6 * s, cy + 1 * s, secondary, 12 * s, 7 * s);
-      px(ctx, cx - 4 * s, cy + 2 * s, primary, 8 * s, 4 * s);
-      // Golden crescent crest (Maedate)
-      px(ctx, cx - 4 * s, cy - 9 * s, accent, 2 * s, 3 * s);
-      px(ctx, cx + 2 * s, cy - 9 * s, accent, 2 * s, 3 * s);
-      px(ctx, cx - 1 * s, cy - 8 * s, accent, 2 * s, 2 * s);
-      // Drawn spirit katana
-      px(ctx, cx - 9 * s, cy - 3 * s, accent, 3 * s, 1 * s);
-      px(ctx, cx - 10 * s, cy - 2 * s, '#f8fafc', 1 * s, 6 * s);
+      // Ornate Kabuto helmet, shikoro neck plates, crescent Maedate crest, lamellar sode shoulders & katana!
+      px(ctx, cx - 8 * s, cy - 7 * s, secondary, 16 * s, 5 * s);
+      px(ctx, cx - 6 * s, cy - 9 * s, secondary, 12 * s, 3 * s);
+      px(ctx, cx - 5 * s, cy - 5 * s, primary, 10 * s, 6 * s);
+      // Fierce menpo face guard
+      px(ctx, cx - 4 * s, cy - 1 * s, '#0f172a', 8 * s, 3 * s);
+      px(ctx, cx - 3 * s, cy, accent, 6 * s, 1 * s);
+      // Golden crescent Maedate horns
+      px(ctx, cx - 6 * s, cy - 12 * s, '#fbbf24', 2 * s, 4 * s);
+      px(ctx, cx + 4 * s, cy - 12 * s, '#fbbf24', 2 * s, 4 * s);
+      px(ctx, cx - 4 * s, cy - 10 * s, accent, 8 * s, 2 * s);
+      px(ctx, cx - 1 * s, cy - 12 * s, '#fef08a', 2 * s, 3 * s);
+      // Broad layered shoulder sode armor & chestplate
+      px(ctx, cx - 9 * s, cy + 1 * s, secondary, 18 * s, 8 * s);
+      px(ctx, cx - 6 * s, cy + 1 * s, primary, 12 * s, 6 * s);
+      px(ctx, cx - 8 * s, cy + 2 * s, accent, 3 * s, 1 * s);
+      px(ctx, cx + 5 * s, cy + 2 * s, accent, 3 * s, 1 * s);
+      px(ctx, cx - 8 * s, cy + 5 * s, accent, 3 * s, 1 * s);
+      px(ctx, cx + 5 * s, cy + 5 * s, accent, 3 * s, 1 * s);
+      // Gold obi sash & tattered skirt hem
+      px(ctx, cx - 5 * s, cy + 6 * s, '#fbbf24', 10 * s, 2 * s);
+      // Drawn gleaming spirit katana blade
+      px(ctx, cx - 12 * s, cy - 2 * s, '#fbbf24', 4 * s, 2 * s);
+      px(ctx, cx - 13 * s, cy - 11 * s, '#f8fafc', 2 * s, 10 * s);
+      px(ctx, cx - 12 * s, cy - 10 * s, eye, 1 * s, 8 * s);
       break;
     }
     case 'spider': {
-      // Abdomen + 6 articulated legs
-      px(ctx, cx - 5 * s, cy - 4 * s, secondary, 10 * s, 8 * s);
-      px(ctx, cx - 3 * s, cy - 3 * s, primary, 6 * s, 6 * s);
-      px(ctx, cx - 2 * s, cy - 1 * s, accent, 4 * s, 2 * s);
-      for (let leg = 0; leg < 3; leg++) {
-        const ly = cy - 3 * s + leg * 3 * s;
-        px(ctx, cx - 9 * s, ly, secondary, 4 * s, 1 * s);
-        px(ctx, cx - 10 * s, ly + 1 * s, primary, 2 * s, 2 * s);
-        px(ctx, cx + 5 * s, ly, secondary, 4 * s, 1 * s);
-        px(ctx, cx + 8 * s, ly + 1 * s, primary, 2 * s, 2 * s);
+      // Glossy segmented Jorogumo abdomen + hourglass crest + 8 articulated bent legs + fangs!
+      px(ctx, cx - 6 * s, cy - 5 * s, secondary, 12 * s, 10 * s);
+      px(ctx, cx - 5 * s, cy - 4 * s, primary, 10 * s, 8 * s);
+      // Specular gloss highlight & crimson marking
+      px(ctx, cx - 3 * s, cy - 3 * s, '#f8fafc', 2 * s, 2 * s);
+      px(ctx, cx - 2 * s, cy, accent, 4 * s, 3 * s);
+      px(ctx, cx - 1 * s, cy - 1 * s, '#090b12', 2 * s, 1 * s);
+      // 8 articulated bent spider legs
+      for (let leg = 0; leg < 4; leg++) {
+        const ly = cy - 4 * s + leg * 3 * s;
+        const flare = (leg === 0 || leg === 3) ? 1 : 0;
+        px(ctx, cx - 10 * s, ly - flare * s, secondary, 5 * s, 1 * s);
+        px(ctx, cx - 12 * s, ly + (1 - flare) * s, primary, 3 * s, 2 * s);
+        px(ctx, cx - 12 * s, ly + (2 - flare) * s, accent, 1 * s, 1 * s);
+
+        px(ctx, cx + 5 * s, ly - flare * s, secondary, 5 * s, 1 * s);
+        px(ctx, cx + 9 * s, ly + (1 - flare) * s, primary, 3 * s, 2 * s);
+        px(ctx, cx + 11 * s, ly + (2 - flare) * s, accent, 1 * s, 1 * s);
       }
+      // Dripping fangs
+      px(ctx, cx - 2 * s, cy + 5 * s, '#f8fafc', 1 * s, 2 * s);
+      px(ctx, cx + 1 * s, cy + 5 * s, '#f8fafc', 1 * s, 2 * s);
       break;
     }
     case 'skull': {
-      px(ctx, cx - 5 * s, cy - 6 * s, primary, 10 * s, 8 * s);
-      px(ctx, cx - 4 * s, cy + 2 * s, secondary, 8 * s, 3 * s);
-      // Ribbed jaw teeth
-      px(ctx, cx - 3 * s, cy + 2 * s, primary, 1 * s, 2 * s);
-      px(ctx, cx - 1 * s, cy + 2 * s, primary, 1 * s, 2 * s);
-      px(ctx, cx + 1 * s, cy + 2 * s, primary, 1 * s, 2 * s);
-      px(ctx, cx + 3 * s, cy + 2 * s, primary, 1 * s, 2 * s);
-      // Spectral mantle below
-      px(ctx, cx - 4 * s, cy + 5 * s, accent, 8 * s, 2 * s);
+      // Sculpted cranium, shaded temples, cracked brow, serrated jaw, spectral scarf & floating bone shards
+      px(ctx, cx - 7 * s, cy - 8 * s, primary, 14 * s, 9 * s);
+      px(ctx, cx - 6 * s, cy - 10 * s, primary, 12 * s, 3 * s);
+      px(ctx, cx - 5 * s, cy - 9 * s, '#ffffff', 6 * s, 2 * s); // top highlight
+      // Cracked brow suture
+      px(ctx, cx + 1 * s, cy - 9 * s, '#334155', 1 * s, 4 * s);
+      px(ctx, cx + 2 * s, cy - 6 * s, '#334155', 2 * s, 1 * s);
+      // Hollow cheekbone sockets
+      px(ctx, cx - 5 * s, cy - 4 * s, '#0f172a', 4 * s, 4 * s);
+      px(ctx, cx + 1 * s, cy - 4 * s, '#0f172a', 4 * s, 4 * s);
+      // Nasal cavity triangle
+      px(ctx, cx - 1 * s, cy, '#0f172a', 2 * s, 2 * s);
+      // Serrated jawbone
+      px(ctx, cx - 5 * s, cy + 2 * s, secondary, 10 * s, 4 * s);
+      for (let tx = -3; tx <= 3; tx += 2) {
+        px(ctx, cx + tx * s, cy + 2 * s, '#f8fafc', 1 * s, 3 * s);
+      }
+      // Flowing spectral collar & floating rib bones
+      px(ctx, cx - 6 * s, cy + 6 * s, accent, 12 * s, 3 * s);
+      px(ctx, cx - 9 * s, cy + 3 * s, primary, 2 * s, 3 * s);
+      px(ctx, cx + 7 * s, cy + 3 * s, primary, 2 * s, 3 * s);
       break;
     }
     case 'serpent': {
-      // Coiled sinuous body
-      px(ctx, cx - 6 * s, cy + 3 * s, secondary, 12 * s, 4 * s);
-      px(ctx, cx - 4 * s, cy, primary, 8 * s, 4 * s);
-      px(ctx, cx - 2 * s, cy - 4 * s, primary, 6 * s, 5 * s);
-      px(ctx, cx - 4 * s, cy - 7 * s, accent, 8 * s, 4 * s);
-      px(ctx, cx - 1 * s, cy - 2 * s, accent, 2 * s, 6 * s);
+      // Coiled sinuous dragon-serpent with belly scales, dorsal crest, whiskers & forked tongue
+      px(ctx, cx - 9 * s, cy + 4 * s, secondary, 18 * s, 5 * s);
+      px(ctx, cx - 7 * s, cy + 2 * s, primary, 14 * s, 5 * s);
+      px(ctx, cx - 5 * s, cy - 2 * s, secondary, 10 * s, 5 * s);
+      px(ctx, cx - 3 * s, cy - 6 * s, primary, 8 * s, 6 * s);
+      // Sculpted dragon head & mane
+      px(ctx, cx - 6 * s, cy - 10 * s, primary, 12 * s, 5 * s);
+      px(ctx, cx - 5 * s, cy - 11 * s, accent, 10 * s, 2 * s);
+      // Belly scale plates
+      px(ctx, cx - 1 * s, cy - 3 * s, accent, 3 * s, 9 * s);
+      px(ctx, cx - 1 * s, cy - 1 * s, '#fef3c7', 3 * s, 1 * s);
+      px(ctx, cx - 1 * s, cy + 2 * s, '#fef3c7', 3 * s, 1 * s);
+      px(ctx, cx - 1 * s, cy + 5 * s, '#fef3c7', 3 * s, 1 * s);
+      // Flicking crimson forked tongue & whiskers
+      px(ctx, cx - 8 * s, cy - 7 * s, '#f43f5e', 3 * s, 1 * s);
+      px(ctx, cx - 9 * s, cy - 8 * s, '#f43f5e', 1 * s, 1 * s);
+      px(ctx, cx + 6 * s, cy - 8 * s, accent, 3 * s, 1 * s);
+      if (isBoss) {
+        // Flanking roaring serpent heads for Orochi boss!
+        for (const side of [-1, 1]) {
+          px(ctx, cx + side * 11 * s - 2 * s, cy - 7 * s, primary, 5 * s, 5 * s);
+          px(ctx, cx + side * 11 * s - 1 * s, cy - 6 * s, eye, 2 * s, 2 * s);
+        }
+      }
       break;
     }
     case 'kappa': {
-      // Shell + head bowl water plate
-      px(ctx, cx - 5 * s, cy - 4 * s, primary, 10 * s, 10 * s);
-      px(ctx, cx - 4 * s, cy - 6 * s, '#67e8f9', 8 * s, 2 * s); // water dish on head
-      px(ctx, cx - 3 * s, cy - 1 * s, accent, 6 * s, 2 * s); // beak
-      px(ctx, cx - 6 * s, cy + 1 * s, secondary, 12 * s, 4 * s); // shell rim
+      // Domed hexagonal tortoise shell, turquoise shimmering head-bowl water dish, beak & webbed arms
+      px(ctx, cx - 8 * s, cy - 2 * s, secondary, 16 * s, 9 * s);
+      px(ctx, cx - 6 * s, cy - 6 * s, primary, 12 * s, 13 * s);
+      // Water dish rim & shimmering turquoise pool on crown
+      px(ctx, cx - 5 * s, cy - 8 * s, '#f59e0b', 10 * s, 2 * s);
+      px(ctx, cx - 4 * s, cy - 9 * s, '#38bdf8', 8 * s, 2 * s);
+      px(ctx, cx - 2 * s, cy - 9 * s, '#e0f2fe', 4 * s, 1 * s);
+      // Shell rim highlight & plate notches
+      px(ctx, cx - 7 * s, cy + 1 * s, '#a7f3d0', 14 * s, 1 * s);
+      // Sharp hooked yellow beak
+      px(ctx, cx - 3 * s, cy - 2 * s, '#fbbf24', 6 * s, 3 * s);
+      px(ctx, cx - 2 * s, cy, '#fef08a', 4 * s, 1 * s);
+      // Webbed amphibious claws
+      px(ctx, cx - 10 * s, cy + 1 * s, primary, 3 * s, 5 * s);
+      px(ctx, cx + 7 * s, cy + 1 * s, primary, 3 * s, 5 * s);
+      px(ctx, cx - 5 * s, cy + 7 * s, secondary, 3 * s, 3 * s);
+      px(ctx, cx + 2 * s, cy + 7 * s, secondary, 3 * s, 3 * s);
       break;
     }
     case 'mask': {
-      // Floating ornate Noh/Hannya mask with trailing ribbons
-      px(ctx, cx - 5 * s, cy - 6 * s, primary, 10 * s, 11 * s);
-      px(ctx, cx - 4 * s, cy - 4 * s, '#f8fafc', 8 * s, 7 * s);
-      px(ctx, cx - 2 * s, cy + 1 * s, accent, 4 * s, 2 * s);
-      // Floating side ribbons
-      px(ctx, cx - 7 * s, cy + 2 * s, secondary, 2 * s, 6 * s);
-      px(ctx, cx + 5 * s, cy + 2 * s, secondary, 2 * s, 6 * s);
+      // Ornate porcelain Noh/Hannya mask with painted brows, grinning mouth, hanging bells & silk streamers
+      px(ctx, cx - 6 * s, cy - 8 * s, primary, 12 * s, 13 * s);
+      px(ctx, cx - 5 * s, cy - 6 * s, '#f8fafc', 10 * s, 9 * s);
+      px(ctx, cx - 4 * s, cy - 5 * s, '#ffffff', 4 * s, 2 * s); // porcelain sheen
+      // Painted angry eyebrows
+      px(ctx, cx - 5 * s, cy - 5 * s, secondary, 3 * s, 1 * s);
+      px(ctx, cx + 2 * s, cy - 5 * s, secondary, 3 * s, 1 * s);
+      // Crimson smiling/grimace mouth
+      px(ctx, cx - 4 * s, cy + 1 * s, '#7f1d1d', 8 * s, 3 * s);
+      px(ctx, cx - 3 * s, cy + 1 * s, '#fef3c7', 6 * s, 1 * s);
+      // Gold forehead jewel
+      px(ctx, cx - 1 * s, cy - 7 * s, '#fde047', 2 * s, 2 * s);
+      // Flowing layered silk ribbons & hanging bells
+      px(ctx, cx - 9 * s, cy - 1 * s, secondary, 3 * s, 10 * s);
+      px(ctx, cx + 6 * s, cy - 1 * s, secondary, 3 * s, 10 * s);
+      px(ctx, cx - 8 * s, cy + 2 * s, accent, 1 * s, 7 * s);
+      px(ctx, cx + 7 * s, cy + 2 * s, accent, 1 * s, 7 * s);
+      px(ctx, cx - 9 * s, cy + 8 * s, '#fde047', 2 * s, 2 * s);
+      px(ctx, cx + 7 * s, cy + 8 * s, '#fde047', 2 * s, 2 * s);
       break;
     }
     case 'tengu': {
-      // Red masked bird warrior with long nose
-      px(ctx, cx - 5 * s, cy - 6 * s, primary, 10 * s, 7 * s);
-      px(ctx, cx - 4 * s, cy + 1 * s, secondary, 8 * s, 6 * s);
-      px(ctx, cx - 1 * s, cy - 2 * s, accent, 2 * s, 3 * s);
-      px(ctx, cx - 2 * s, cy - 8 * s, '#0f172a', 4 * s, 2 * s); // tokin cap
+      // Feathered Yamabushi crow warrior with pillbox tokin cap, iconic red long nose & feathered cape!
+      px(ctx, cx - 6 * s, cy - 8 * s, primary, 12 * s, 8 * s);
+      // Yamabushi tokin cap + cord
+      px(ctx, cx - 2 * s, cy - 11 * s, '#0f172a', 4 * s, 3 * s);
+      px(ctx, cx - 3 * s, cy - 9 * s, accent, 6 * s, 1 * s);
+      // Long sculpted tengu nose
+      px(ctx, cx - 1 * s, cy - 3 * s, accent, 2 * s, 4 * s);
+      px(ctx, cx - 1 * s, cy - 3 * s, '#ffffff', 1 * s, 1 * s);
+      // White beard tufts & shoulder feathered collar
+      px(ctx, cx - 6 * s, cy + 1 * s, secondary, 12 * s, 8 * s);
+      px(ctx, cx - 5 * s, cy + 1 * s, '#f8fafc', 10 * s, 2 * s);
+      // Crossed red yamabushi sash & pom-poms
+      px(ctx, cx - 3 * s, cy + 3 * s, '#e11d48', 6 * s, 2 * s);
+      px(ctx, cx - 4 * s, cy + 5 * s, '#fef08a', 2 * s, 2 * s);
+      px(ctx, cx + 2 * s, cy + 5 * s, '#fef08a', 2 * s, 2 * s);
       break;
     }
     case 'tanuki': {
-      // Round mystical raccoon spirit
-      px(ctx, cx - 6 * s, cy - 3 * s, primary, 12 * s, 9 * s);
-      px(ctx, cx - 4 * s, cy - 6 * s, secondary, 8 * s, 4 * s);
-      px(ctx, cx - 4 * s, cy, accent, 8 * s, 4 * s); // belly
-      px(ctx, cx - 5 * s, cy - 8 * s, primary, 2 * s, 2 * s); // ears
-      px(ctx, cx + 3 * s, cy - 8 * s, primary, 2 * s, 2 * s);
+      // Plump mystical raccoon spirit with woven leaf hat, dark eye mask, drum belly & sake gourd
+      px(ctx, cx - 7 * s, cy - 3 * s, primary, 14 * s, 10 * s);
+      px(ctx, cx - 5 * s, cy - 7 * s, primary, 10 * s, 5 * s);
+      // Pointed ears
+      px(ctx, cx - 6 * s, cy - 9 * s, secondary, 3 * s, 3 * s);
+      px(ctx, cx + 3 * s, cy - 9 * s, secondary, 3 * s, 3 * s);
+      // Woven straw/leaf charm on head
+      px(ctx, cx - 2 * s, cy - 9 * s, '#4ade80', 4 * s, 2 * s);
+      // Dark bandit eye mask
+      px(ctx, cx - 5 * s, cy - 5 * s, secondary, 10 * s, 3 * s);
+      // Big glowing round drum belly with swirl rune
+      px(ctx, cx - 5 * s, cy, accent, 10 * s, 5 * s);
+      px(ctx, cx - 2 * s, cy + 1 * s, '#92400e', 4 * s, 2 * s);
+      // Sake gourd dangling on side
+      px(ctx, cx + 6 * s, cy + 1 * s, '#f59e0b', 3 * s, 4 * s);
+      px(ctx, cx + 7 * s, cy, '#fef08a', 1 * s, 1 * s);
       break;
     }
     case 'crane': {
-      // Elegant celestial crane spirit
-      px(ctx, cx - 3 * s, cy - 7 * s, primary, 6 * s, 12 * s);
-      px(ctx, cx - 2 * s, cy - 9 * s, accent, 4 * s, 2 * s); // red crown
-      px(ctx, cx + 2 * s, cy - 7 * s, '#fbbf24', 4 * s, 1 * s); // beak
-      px(ctx, cx - 5 * s, cy - 1 * s, secondary, 10 * s, 4 * s);
+      // Graceful celestial crane with vermilion crown, curved neck, dark primary feathers & golden beak
+      px(ctx, cx - 4 * s, cy - 9 * s, primary, 8 * s, 14 * s);
+      px(ctx, cx - 3 * s, cy - 11 * s, '#e11d48', 6 * s, 3 * s); // red-crowned crest
+      px(ctx, cx - 2 * s, cy - 11 * s, '#fda4af', 3 * s, 1 * s);
+      px(ctx, cx + 3 * s, cy - 8 * s, '#fbbf24', 5 * s, 2 * s); // long golden beak
+      px(ctx, cx + 6 * s, cy - 8 * s, '#fef08a', 2 * s, 1 * s);
+      // Draped celestial sash & dark tail plume
+      px(ctx, cx - 6 * s, cy - 1 * s, secondary, 12 * s, 5 * s);
+      px(ctx, cx - 4 * s, cy + 3 * s, '#0f172a', 8 * s, 4 * s);
+      px(ctx, cx - 3 * s, cy + 7 * s, accent, 2 * s, 3 * s);
+      px(ctx, cx + 1 * s, cy + 7 * s, accent, 2 * s, 3 * s);
       break;
     }
     case 'moth': {
-      // Luminous winged moth spirit
-      px(ctx, cx - 3 * s, cy - 5 * s, secondary, 6 * s, 10 * s);
-      px(ctx, cx - 2 * s, cy - 7 * s, accent, 1 * s, 2 * s); // antennae
-      px(ctx, cx + 1 * s, cy - 7 * s, accent, 1 * s, 2 * s);
-      px(ctx, cx - 1 * s, cy - 2 * s, primary, 2 * s, 5 * s);
+      // Velvet thorax, feathered antennae, luminous eyespot wings & glowing pollen trail
+      px(ctx, cx - 4 * s, cy - 6 * s, secondary, 8 * s, 12 * s);
+      px(ctx, cx - 2 * s, cy - 5 * s, primary, 4 * s, 10 * s);
+      // Fluffy neck ruff
+      px(ctx, cx - 5 * s, cy - 5 * s, accent, 10 * s, 2 * s);
+      // Feathered antennae
+      px(ctx, cx - 4 * s, cy - 10 * s, accent, 2 * s, 4 * s);
+      px(ctx, cx + 2 * s, cy - 10 * s, accent, 2 * s, 4 * s);
+      px(ctx, cx - 5 * s, cy - 10 * s, '#fef08a', 1 * s, 2 * s);
+      px(ctx, cx + 4 * s, cy - 10 * s, '#fef08a', 1 * s, 2 * s);
+      // Glowing abdomen pollen dots
+      px(ctx, cx - 1 * s, cy + 3 * s, '#fef08a', 2 * s, 2 * s);
+      px(ctx, cx - 1 * s, cy + 6 * s, eye, 2 * s, 2 * s);
       break;
     }
     case 'yurei':
     default: {
-      // Ethereal floating Japanese phantom with wispy tail
-      px(ctx, cx - 4 * s, cy - 6 * s, primary, 8 * s, 6 * s);
-      px(ctx, cx - 5 * s, cy - 2 * s, secondary, 10 * s, 7 * s);
-      px(ctx, cx - 3 * s, cy - 1 * s, primary, 6 * s, 6 * s);
-      // Hitaikakushi white triangle headband
-      px(ctx, cx - 2 * s, cy - 7 * s, '#ffffff', 4 * s, 2 * s);
-      // Jagged wispy hem
-      px(ctx, cx - 4 * s, cy + 5 * s, primary, 2 * s, 3 * s);
-      px(ctx, cx - 1 * s, cy + 5 * s, accent, 2 * s, 4 * s);
-      px(ctx, cx + 2 * s, cy + 5 * s, primary, 2 * s, 2 * s);
+      // Cascading dark hair framing pale face, glowing hitaikakushi triangle headband, kimono sleeves & wispy tail
+      px(ctx, cx - 6 * s, cy - 8 * s, '#0f172a', 12 * s, 9 * s);
+      px(ctx, cx - 4 * s, cy - 6 * s, '#f8fafc', 8 * s, 5 * s); // pale face
+      // Glowing white hitaikakushi triangle crown
+      px(ctx, cx - 2 * s, cy - 9 * s, '#ffffff', 4 * s, 2 * s);
+      px(ctx, cx - 1 * s, cy - 10 * s, '#ffffff', 2 * s, 1 * s);
+      // Flowing kimono shoulders & wide drooping sleeves
+      px(ctx, cx - 8 * s, cy - 1 * s, secondary, 16 * s, 6 * s);
+      px(ctx, cx - 6 * s, cy - 1 * s, primary, 12 * s, 7 * s);
+      px(ctx, cx - 4 * s, cy + 1 * s, '#f8fafc', 8 * s, 4 * s);
+      // Crimson sash cord
+      px(ctx, cx - 5 * s, cy + 3 * s, '#e11d48', 10 * s, 1 * s);
+      // Layered jagged ectoplasm tail fading downward
+      px(ctx, cx - 5 * s, cy + 6 * s, primary, 3 * s, 4 * s);
+      px(ctx, cx - 1 * s, cy + 6 * s, accent, 3 * s, 5 * s);
+      px(ctx, cx + 3 * s, cy + 6 * s, primary, 2 * s, 3 * s);
+      px(ctx, cx, cy + 10 * s, '#ffffff', 1 * s, 2 * s);
+      // Tiny orbiting hitodama ghost spark
+      px(ctx, cx - 10 * s, cy - 4 * s, accent, 2 * s, 2 * s);
       break;
     }
   }
 
-  // Optional horns for extra silhouette variety across the 80 ghosts
+  // Sculpted curved horns with gold tips for horned variants & bosses
   if (flags.horns || (isBoss && seed % 2 === 0)) {
-    px(ctx, cx - 5 * s, cy - 8 * s, accent, 2 * s, 3 * s);
-    px(ctx, cx + 3 * s, cy - 8 * s, accent, 2 * s, 3 * s);
+    px(ctx, cx - 6 * s, cy - 10 * s, '#fef3c7', 2 * s, 4 * s);
+    px(ctx, cx + 4 * s, cy - 10 * s, '#fef3c7', 2 * s, 4 * s);
+    px(ctx, cx - 7 * s, cy - 12 * s, accent, 2 * s, 3 * s);
+    px(ctx, cx + 5 * s, cy - 12 * s, accent, 2 * s, 3 * s);
     if (isBoss) {
-      px(ctx, cx - 7 * s, cy - 12 * s, '#fef08a', 2 * s, 4 * s);
-      px(ctx, cx + 5 * s, cy - 12 * s, '#fef08a', 2 * s, 4 * s);
+      px(ctx, cx - 9 * s, cy - 14 * s, '#fef08a', 2 * s, 3 * s);
+      px(ctx, cx + 7 * s, cy - 14 * s, '#fef08a', 2 * s, 3 * s);
     }
   }
 
-  // Expressive glowing eyes (single eye for umbrella/cyclops variants!)
+  // Expressive glowing eyes with dark socket contrast & crisp white specular highlight
   if (family === 'umbrella') {
+    px(ctx, cx - 3 * s, cy - 5 * s, '#090b12', 6 * s, 5 * s);
     px(ctx, cx - 2 * s, cy - 4 * s, '#ffffff', 4 * s, 3 * s);
-    px(ctx, cx - 1 * s, cy - 3 * s, '#0f172a', 2 * s, 2 * s);
-    px(ctx, cx - 1 * s, cy - 3 * s, eye, 1 * s, 1 * s);
+    px(ctx, cx - 1 * s, cy - 4 * s, eye, 2 * s, 2 * s);
+    px(ctx, cx - 1 * s, cy - 4 * s, '#ffffff', 1 * s, 1 * s);
   } else {
-    const eyeY = family === 'serpent' ? cy - 6 * s : cy - 3 * s;
+    const eyeY = family === 'serpent' ? cy - 8 * s : family === 'lantern' ? cy - 2 * s : cy - 4 * s;
+    px(ctx, cx - 4 * s, eyeY, '#090b12', 3 * s, 2 * s);
+    px(ctx, cx + 1 * s, eyeY, '#090b12', 3 * s, 2 * s);
     px(ctx, cx - 3 * s, eyeY, eye, 2 * s, 2 * s);
     px(ctx, cx + 1 * s, eyeY, eye, 2 * s, 2 * s);
+    px(ctx, cx - 3 * s, eyeY, '#ffffff', 1 * s, 1 * s);
+    px(ctx, cx + 1 * s, eyeY, '#ffffff', 1 * s, 1 * s);
   }
 }
 
@@ -528,7 +760,10 @@ export class SpriteAtlas {
   public playerSheet: HTMLImageElement | null = null;
   public playerSheetLoaded = false;
   public ghosts: Map<string, HTMLCanvasElement> = new Map();
+  public ghostFlash: Map<string, HTMLCanvasElement> = new Map();
+  public ghostFreeze: Map<string, HTMLCanvasElement> = new Map();
   public bosses: Map<string, HTMLCanvasElement> = new Map();
+  public bossFlash: Map<string, HTMLCanvasElement> = new Map();
   public props: Map<string, HTMLCanvasElement> = new Map();
   public weaponSprites: Map<string, HTMLCanvasElement> = new Map();
 
@@ -565,12 +800,12 @@ export class SpriteAtlas {
   public getGhostSprite(ghost: GhostDef): HTMLCanvasElement {
     const cached = this.ghosts.get(ghost.id);
     if (cached) return cached;
-    const c = makeCanvas(28, 28);
+    const c = makeCanvas(36, 36);
     const ctx = c.getContext('2d')!;
     drawYokaiBody(
       ctx,
-      28,
-      28,
+      36,
+      36,
       ghost.family,
       ghost.primaryColor,
       ghost.secondaryColor,
@@ -590,15 +825,31 @@ export class SpriteAtlas {
     return c;
   }
 
+  public getGhostFlashSprite(ghost: GhostDef): HTMLCanvasElement {
+    const cached = this.ghostFlash.get(ghost.id);
+    if (cached) return cached;
+    const sil = makeSilhouette(this.getGhostSprite(ghost), '#ffffff');
+    this.ghostFlash.set(ghost.id, sil);
+    return sil;
+  }
+
+  public getGhostFreezeSprite(ghost: GhostDef): HTMLCanvasElement {
+    const cached = this.ghostFreeze.get(ghost.id);
+    if (cached) return cached;
+    const sil = makeSilhouette(this.getGhostSprite(ghost), '#67e8f9');
+    this.ghostFreeze.set(ghost.id, sil);
+    return sil;
+  }
+
   public getBossSprite(boss: BossDef): HTMLCanvasElement {
     const cached = this.bosses.get(boss.id);
     if (cached) return cached;
-    const c = makeCanvas(56, 56);
+    const c = makeCanvas(72, 72);
     const ctx = c.getContext('2d')!;
     drawYokaiBody(
       ctx,
-      56,
-      56,
+      72,
+      72,
       boss.family,
       boss.primaryColor,
       boss.secondaryColor,
@@ -611,6 +862,14 @@ export class SpriteAtlas {
     applyOutline(c, '#07080f');
     this.bosses.set(boss.id, c);
     return c;
+  }
+
+  public getBossFlashSprite(boss: BossDef): HTMLCanvasElement {
+    const cached = this.bossFlash.get(boss.id);
+    if (cached) return cached;
+    const sil = makeSilhouette(this.getBossSprite(boss), '#ffffff');
+    this.bossFlash.set(boss.id, sil);
+    return sil;
   }
 
   public prebakeCancelled = false;
@@ -640,7 +899,6 @@ export class SpriteAtlas {
     const pump = () => {
       if (this.prebakeCancelled) return;
       const start = performance.now();
-      // Bake bosses first so a fast Stage 1 boss spawn never stalls mid-frame!
       while (bi < bosses.length && performance.now() - start < 4) {
         this.getBossSprite(bosses[bi++]);
       }
@@ -674,10 +932,8 @@ export class SpriteAtlas {
     px(t, 46, 12, '#991b1b', 6, 44);
     px(t, 13, 12, '#dc2626', 3, 42);
     px(t, 47, 12, '#dc2626', 3, 42);
-    // Bases
     px(t, 10, 50, '#1e293b', 10, 6);
     px(t, 44, 50, '#1e293b', 10, 6);
-    // Beams
     px(t, 4, 8, '#dc2626', 56, 5);
     px(t, 2, 5, '#0f172a', 60, 4);
     px(t, 0, 4, '#1e293b', 4, 3);
@@ -727,7 +983,6 @@ export class SpriteAtlas {
       px(b, 5, y, '#052e16', 4, 1);
       px(b, 13, y - 2, '#052e16', 4, 1);
     }
-    // Leaves
     px(b, 1, 8, '#22c55e', 6, 3);
     px(b, 15, 6, '#4ade80', 7, 3);
     px(b, 2, 18, '#16a34a', 5, 2);
@@ -735,7 +990,7 @@ export class SpriteAtlas {
     applyOutline(bamboo, '#07120e');
     this.props.set('bamboo', bamboo);
 
-    // Bake rich multi-cluster biome trees (Sakura / Bamboo Canopy / Marsh Willow / Volcanic / Snow Pine)
+    // Rich multi-cluster biome trees
     const treeDefs: Array<[string, string, string, string, string]> = [
       ['tree_shrine', '#9f1239', '#e11d48', '#fb7185', '#fecdd3'],
       ['tree_bamboo', '#14532d', '#15803d', '#22c55e', '#86efac'],
@@ -768,8 +1023,152 @@ export class SpriteAtlas {
       px(ctx, 19, 17, light, 4, 2);
       applyOutline(tr, '#08090f');
       this.props.set(key, tr);
+
+      // Tiered alpine Cedar/Pine silhouette per biome!
+      const bKey = key.replace('tree_', '');
+      const pn = makeCanvas(40, 56);
+      const pctx = pn.getContext('2d')!;
+      px(pctx, 17, 42, '#451a03', 6, 12);
+      px(pctx, 18, 42, '#78350f', 2, 11);
+      // 4 tiered jagged pine boughs
+      const tiers: Array<[number, number, number]> = [
+        [4, 34, 32],
+        [7, 24, 26],
+        [10, 14, 20],
+        [14, 5, 12],
+      ];
+      for (const [tx, ty, tw] of tiers) {
+        px(pctx, tx, ty + 4, deep, tw, 8);
+        px(pctx, tx + 2, ty + 1, dark, tw - 4, 8);
+        px(pctx, tx + 4, ty - 1, mid, tw - 8, 6);
+        px(pctx, tx + 6, ty - 1, bKey === 'snow' ? '#f0f9ff' : light, Math.max(4, tw - 14), 3);
+      }
+      applyOutline(pn, '#08090f');
+      this.props.set(`pine_${bKey}`, pn);
     }
     this.props.set('maple_tree', this.props.get('tree_autumn')!);
+
+    // Towering Mountain Peaks per biome (64x60 crisp pixel crag!)
+    const peakDefs: Array<[string, string, string, string, string]> = [
+      ['mountain_peak_bamboo', '#142622', '#26423a', '#4a6b5e', '#86efac'],
+      ['mountain_peak_shrine', '#2a222b', '#473949', '#6e5c70', '#fecdd3'],
+      ['mountain_peak_marsh', '#13262e', '#1e3e4a', '#35606f', '#99f6e4'],
+      ['mountain_peak_volcanic', '#1c1112', '#3a1f1e', '#632c22', '#fb923c'],
+      ['mountain_peak_snow', '#1e2f46', '#334e70', '#6485ad', '#f0f9ff'],
+      ['mountain_peak_autumn', '#2d1c19', '#4f3028', '#784839', '#fde68a'],
+      ['mountain_peak_eclipse', '#1a122e', '#2f1f52', '#523482', '#e879f9'],
+    ];
+    for (const [key, dark, mid, ridge, cap] of peakDefs) {
+      const mp = makeCanvas(64, 60);
+      const m = mp.getContext('2d')!;
+      // Broad craggy mountain base
+      px(m, 4, 44, dark, 56, 14);
+      px(m, 8, 34, dark, 48, 12);
+      px(m, 14, 22, dark, 36, 14);
+      px(m, 22, 10, dark, 20, 14);
+      px(m, 28, 3, dark, 8, 8);
+      // Left sunlit rock facet
+      px(m, 8, 38, mid, 24, 18);
+      px(m, 14, 24, mid, 18, 16);
+      px(m, 22, 12, mid, 10, 14);
+      // Sharp ridge highlight
+      px(m, 20, 22, ridge, 12, 22);
+      px(m, 25, 10, ridge, 7, 16);
+      // Secondary jagged peak on right
+      px(m, 40, 28, mid, 10, 14);
+      px(m, 42, 22, ridge, 6, 8);
+      // Snow / moss / lava summit cap!
+      px(m, 24, 8, cap, 14, 6);
+      px(m, 28, 3, cap, 7, 6);
+      px(m, 22, 12, cap, 5, 5);
+      px(m, 33, 12, cap, 4, 4);
+      if (key.includes('volcanic')) {
+        // Glowing lava fissure trickling down volcanic peak
+        px(m, 31, 9, '#fef08a', 2, 10);
+        px(m, 33, 18, '#fb923c', 2, 14);
+        px(m, 31, 30, '#ef4444', 3, 12);
+      }
+      applyOutline(mp, '#07090f');
+      this.props.set(key, mp);
+    }
+    this.props.set('mountain_peak', this.props.get('mountain_peak_snow')!);
+
+    // Stratified Cliff Rock boulder (44x36)
+    const cliff = makeCanvas(44, 36);
+    const cl = cliff.getContext('2d')!;
+    px(cl, 4, 16, '#1e293b', 36, 18);
+    px(cl, 8, 8, '#334155', 28, 16);
+    px(cl, 12, 4, '#475569', 18, 10);
+    px(cl, 14, 5, '#94a3b8', 11, 5);
+    px(cl, 8, 16, '#475569', 14, 6);
+    px(cl, 26, 20, '#0f172a', 10, 10);
+    applyOutline(cliff, '#07090f');
+    this.props.set('cliff_rock', cliff);
+
+    // Ancient Mossy Stone Arch Ruin (56x48)
+    const arch = makeCanvas(56, 48);
+    const ar = arch.getContext('2d')!;
+    px(ar, 8, 14, '#334155', 9, 32);
+    px(ar, 39, 14, '#334155', 9, 32);
+    px(ar, 10, 16, '#64748b', 4, 28);
+    px(ar, 41, 16, '#64748b', 4, 28);
+    px(ar, 4, 8, '#475569', 48, 8);
+    px(ar, 8, 4, '#64748b', 40, 5);
+    // Mossy tufts & sacred rope
+    px(ar, 6, 6, '#22c55e', 10, 4);
+    px(ar, 38, 7, '#4ade80', 8, 3);
+    px(ar, 17, 17, '#f8fafc', 22, 2);
+    px(ar, 22, 19, '#e11d48', 3, 5);
+    px(ar, 31, 19, '#e11d48', 3, 5);
+    applyOutline(arch, '#08090f');
+    this.props.set('arch_ruin', arch);
+
+    // Sacred Jizo / Fox Totem Statue (24x34)
+    const totem = makeCanvas(24, 34);
+    const to = totem.getContext('2d')!;
+    px(to, 4, 28, '#334155', 16, 5);
+    px(to, 6, 14, '#64748b', 12, 14);
+    px(to, 8, 6, '#94a3b8', 8, 9);
+    px(to, 7, 13, '#e11d48', 10, 3); // red sacred bib/scarf
+    px(to, 9, 16, '#fb7185', 6, 4);
+    px(to, 10, 9, '#0f172a', 1, 2);
+    px(to, 13, 9, '#0f172a', 1, 2);
+    px(to, 9, 4, '#cbd5e1', 6, 2);
+    applyOutline(totem, '#08090f');
+    this.props.set('totem', totem);
+
+    // Volcanic Geyser Vent (34x28)
+    const geyser = makeCanvas(34, 28);
+    const gy = geyser.getContext('2d')!;
+    px(gy, 4, 14, '#1c1917', 26, 12);
+    px(gy, 8, 8, '#292524', 18, 12);
+    px(gy, 11, 7, '#ea580c', 12, 5);
+    px(gy, 13, 8, '#fde047', 8, 3);
+    px(gy, 15, 3, '#fb923c', 4, 5);
+    px(gy, 16, 1, '#fef08a', 2, 3);
+    applyOutline(geyser, '#07090f');
+    this.props.set('geyser', geyser);
+
+    // Vermilion Bridge Post (14x26)
+    const bpost = makeCanvas(14, 26);
+    const bp = bpost.getContext('2d')!;
+    px(bp, 4, 6, '#991b1b', 6, 18);
+    px(bp, 5, 6, '#dc2626', 3, 17);
+    px(bp, 3, 3, '#fbbf24', 8, 4);
+    px(bp, 5, 1, '#fef08a', 4, 2);
+    px(bp, 3, 22, '#451a03', 8, 3);
+    applyOutline(bpost, '#08090f');
+    this.props.set('bridge_post', bpost);
+
+    // Floating Lily Pad / Lotus (24x18)
+    const lily = makeCanvas(24, 18);
+    const ly = lily.getContext('2d')!;
+    px(ly, 4, 6, '#0f766e', 16, 8);
+    px(ly, 6, 4, '#14b8a6', 12, 10);
+    px(ly, 12, 8, '#0e4a5f', 6, 2); // notch
+    px(ly, 7, 3, '#fda4af', 6, 4); // lotus blossom
+    px(ly, 9, 2, '#fff1f2', 2, 3);
+    this.props.set('lily_pad', lily);
 
     // Ice Crystal Spire (26x38)
     const ice = makeCanvas(26, 38);

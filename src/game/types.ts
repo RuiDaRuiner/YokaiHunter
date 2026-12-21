@@ -298,22 +298,49 @@ export interface MetaUpgradeDef {
   valuePerLevel: number;
 }
 
+export type TerrainKind =
+  | 'ground'
+  | 'water'
+  | 'shallow'
+  | 'road'
+  | 'bridge'
+  | 'plateau'
+  | 'peak'
+  | 'sand'
+  | 'lava';
+
+export type LandformArchetype =
+  | 'alpine_peaks'
+  | 'grand_lake'
+  | 'river_valley'
+  | 'highland_terraces'
+  | 'caldera_basin'
+  | 'island_archipelago';
+
 export interface WorldProp {
   id: number;
   kind:
     | 'tree'
+    | 'pine_tree'
     | 'bamboo'
     | 'rock'
+    | 'cliff_rock'
+    | 'mountain_peak'
     | 'torii'
+    | 'arch_ruin'
     | 'lantern'
     | 'shrine'
     | 'boss_altar'
     | 'pillar'
     | 'pond'
+    | 'lily_pad'
     | 'lava_crack'
+    | 'geyser'
     | 'rune_stone'
+    | 'totem'
     | 'maple_tree'
     | 'ice_crystal'
+    | 'bridge_post'
     | 'urn';
   x: number;
   y: number;
@@ -331,12 +358,22 @@ export interface WorldData {
   tileSize: number;
   cols: number;
   rows: number;
+  terrainCols: number;
+  terrainRows: number;
+  terrainCellSize: number;
+  landform: LandformArchetype;
+  landformLabel: string;
+  elevation: Float32Array;
+  terrainGrid: Uint8Array;
   props: WorldProp[];
   shrines: Array<{ id: number; x: number; y: number }>;
   bossAltars: Array<{ bossIndex: number; x: number; y: number; biome: BiomeId }>;
   lanterns: Array<{ x: number; y: number; color: string }>;
   getBiomeAt: (x: number, y: number) => BiomeId;
   isRoadAt: (x: number, y: number) => boolean;
+  getTerrainAt: (x: number, y: number) => TerrainKind;
+  getElevationAt: (x: number, y: number) => number;
+  isSolidTerrainAt: (x: number, y: number) => boolean;
 }
 
 export interface PersistentSave {

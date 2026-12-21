@@ -56,15 +56,15 @@ export const STAGES: StageDef[] = [
     primaryBiome: 'bamboo',
     secondaryBiomes: ['shrine', 'autumn'],
     weather: 'mist_fireflies',
-    enemyHpMult: 0.95,
-    enemySpeedMult: 0.96,
-    enemyDamageMult: 0.9,
-    spawnRateMult: 1.0,
+    enemyHpMult: 1.05,
+    enemySpeedMult: 0.98,
+    enemyDamageMult: 1.0,
+    spawnRateMult: 1.08,
     coinMult: 1.0,
-    xpMult: 1.08,
+    xpMult: 1.0,
     bossIndexStart: 1,
     bossIndexEnd: 4,
-    targetWaves: 2,
+    targetWaves: 3,
     accentColor: '#4ade80',
     skyTint: 'rgba(10, 32, 26, 0.22)',
     recommendedTier: 1,
@@ -79,15 +79,15 @@ export const STAGES: StageDef[] = [
     primaryBiome: 'shrine',
     secondaryBiomes: ['autumn', 'bamboo'],
     weather: 'clear_petals',
-    enemyHpMult: 1.45,
-    enemySpeedMult: 1.06,
-    enemyDamageMult: 1.18,
-    spawnRateMult: 1.25,
-    coinMult: 1.35,
-    xpMult: 1.28,
+    enemyHpMult: 1.65,
+    enemySpeedMult: 1.08,
+    enemyDamageMult: 1.28,
+    spawnRateMult: 1.32,
+    coinMult: 1.32,
+    xpMult: 1.08,
     bossIndexStart: 5,
     bossIndexEnd: 8,
-    targetWaves: 3,
+    targetWaves: 4,
     accentColor: '#fb7185',
     skyTint: 'rgba(48, 12, 26, 0.24)',
     recommendedTier: 3,
@@ -102,15 +102,15 @@ export const STAGES: StageDef[] = [
     primaryBiome: 'marsh',
     secondaryBiomes: ['bamboo', 'eclipse'],
     weather: 'rain_storm',
-    enemyHpMult: 2.1,
-    enemySpeedMult: 1.15,
-    enemyDamageMult: 1.42,
-    spawnRateMult: 1.5,
-    coinMult: 1.75,
-    xpMult: 1.48,
+    enemyHpMult: 2.5,
+    enemySpeedMult: 1.18,
+    enemyDamageMult: 1.56,
+    spawnRateMult: 1.58,
+    coinMult: 1.68,
+    xpMult: 1.18,
     bossIndexStart: 9,
     bossIndexEnd: 12,
-    targetWaves: 3,
+    targetWaves: 4,
     accentColor: '#2dd4bf',
     skyTint: 'rgba(8, 30, 42, 0.34)',
     recommendedTier: 6,
@@ -125,15 +125,15 @@ export const STAGES: StageDef[] = [
     primaryBiome: 'volcanic',
     secondaryBiomes: ['autumn', 'eclipse'],
     weather: 'ash_embers',
-    enemyHpMult: 3.1,
-    enemySpeedMult: 1.24,
-    enemyDamageMult: 1.68,
-    spawnRateMult: 1.75,
-    coinMult: 2.25,
-    xpMult: 1.72,
+    enemyHpMult: 3.75,
+    enemySpeedMult: 1.26,
+    enemyDamageMult: 1.88,
+    spawnRateMult: 1.85,
+    coinMult: 2.15,
+    xpMult: 1.28,
     bossIndexStart: 13,
     bossIndexEnd: 16,
-    targetWaves: 3,
+    targetWaves: 4,
     accentColor: '#fb923c',
     skyTint: 'rgba(56, 16, 10, 0.32)',
     recommendedTier: 9,
@@ -148,15 +148,15 @@ export const STAGES: StageDef[] = [
     primaryBiome: 'eclipse',
     secondaryBiomes: ['snow', 'volcanic'],
     weather: 'blizzard',
-    enemyHpMult: 4.5,
-    enemySpeedMult: 1.32,
-    enemyDamageMult: 1.98,
-    spawnRateMult: 2.0,
-    coinMult: 3.0,
-    xpMult: 2.05,
+    enemyHpMult: 5.4,
+    enemySpeedMult: 1.35,
+    enemyDamageMult: 2.24,
+    spawnRateMult: 2.12,
+    coinMult: 2.8,
+    xpMult: 1.4,
     bossIndexStart: 17,
     bossIndexEnd: 20,
-    targetWaves: 3,
+    targetWaves: 4,
     accentColor: '#c084fc',
     skyTint: 'rgba(32, 16, 56, 0.34)',
     recommendedTier: 12,
@@ -194,13 +194,13 @@ export function getStageById(id: number): StageDef {
   const milestoneHp = isCalamity ? 1.42 : isEliteGate ? 1.2 : 1.0;
   const milestoneDmg = isCalamity ? 1.18 : isEliteGate ? 1.08 : 1.0;
 
-  // Smooth power-curve scaling engineered to stay brutal YET playable at Stage 100+!
-  const enemyHpMult = Number((0.9 * Math.pow(safeId, 1.24) * milestoneHp).toFixed(2));
-  const enemyDamageMult = Number((0.84 * (1 + (safeId - 1) * 0.085 + Math.pow(safeId - 1, 0.72) * 0.16) * milestoneDmg).toFixed(2));
-  const enemySpeedMult = Number(Math.min(2.3, 0.94 + Math.log2(safeId + 1) * 0.19).toFixed(2));
-  const spawnRateMult = Number(Math.min(3.6, 1.0 + Math.log2(safeId + 1) * 0.42).toFixed(2));
-  const coinMult = Number((1.0 + (safeId - 1) * 0.38 + (isCalamity ? 1.5 : 0)).toFixed(2));
-  const xpMult = Number((1.08 + Math.log2(safeId + 1) * 0.36).toFixed(2));
+  // Steep, demanding endless curve engineered to challenge even maxed builds at Stage 100+
+  const enemyHpMult = Number((1.0 * Math.pow(safeId, 1.36) * milestoneHp).toFixed(2));
+  const enemyDamageMult = Number((0.94 * (1 + (safeId - 1) * 0.12 + Math.pow(safeId - 1, 0.78) * 0.22) * milestoneDmg).toFixed(2));
+  const enemySpeedMult = Number(Math.min(2.4, 0.96 + Math.log2(safeId + 1) * 0.2).toFixed(2));
+  const spawnRateMult = Number(Math.min(3.8, 1.05 + Math.log2(safeId + 1) * 0.44).toFixed(2));
+  const coinMult = Number((1.0 + (safeId - 1) * 0.35 + (isCalamity ? 1.4 : 0)).toFixed(2));
+  const xpMult = Number((1.0 + Math.log2(safeId + 1) * 0.16).toFixed(2));
 
   // Cycle curated distinct enemy tier bands as Stage climbs toward 100+
   const bandCycle: Array<[number, number]> = [
@@ -230,7 +230,7 @@ export function getStageById(id: number): StageDef {
     spawnRateMult,
     coinMult,
     xpMult,
-    targetWaves: isCalamity ? 4 : 3,
+    targetWaves: isCalamity ? 5 : 4,
     recommendedTier: Math.round(safeId * 1.4),
     ghostTierMin: gMin,
     ghostTierMax: gMax,
@@ -589,11 +589,11 @@ const RAW_GHOSTS: RawGhostEntry[] = [
 export const GHOSTS: GhostDef[] = RAW_GHOSTS.map((raw, idx) => {
   const index = idx + 1;
   const tier = Math.floor(idx / 10) + 1;
-  const hp = Math.round(30 * Math.pow(1.42, tier - 1) + (idx % 10) * 5 * tier);
-  const speed = Math.round(58 + tier * 5.2 + (raw.archetype === 'charger' ? 12 : raw.archetype === 'kiter' ? -4 : 0));
-  const damage = Math.round(6 + tier * 2.6);
-  const xp = Math.round(14 * Math.pow(1.26, tier - 1));
-  const coins = Math.round(5 + tier * 3.5);
+  const hp = Math.round(42 * Math.pow(1.48, tier - 1) + (idx % 10) * 7 * tier);
+  const speed = Math.round(62 + tier * 5.6 + (raw.archetype === 'charger' ? 14 : raw.archetype === 'kiter' ? -4 : 0));
+  const damage = Math.round(8 + tier * 3.1);
+  const xp = Math.round(10 * Math.pow(1.16, tier - 1));
+  const coins = Math.round(5 + tier * 3.2);
   return {
     id: `ghost_${index.toString().padStart(2, '0')}`,
     index,
@@ -656,11 +656,11 @@ const RAW_BOSSES: RawBossEntry[] = [
 
 export const BOSSES: BossDef[] = RAW_BOSSES.map((raw, idx) => {
   const index = idx + 1;
-  const hp = Math.round(520 * Math.pow(1.36, idx));
-  const speed = Math.round(46 + idx * 2.2);
-  const damage = Math.round(14 + idx * 2.6);
-  const xp = Math.round(140 * Math.pow(1.24, idx));
-  const coins = Math.round(95 + idx * 60);
+  const hp = Math.round(950 * Math.pow(1.24, idx));
+  const speed = Math.round(50 + idx * 2.4);
+  const damage = Math.round(18 + idx * 3.0);
+  const xp = Math.round(95 * Math.pow(1.15, idx));
+  const coins = Math.round(95 + idx * 55);
   return {
     id: `boss_${index.toString().padStart(2, '0')}`,
     index,
@@ -708,7 +708,7 @@ interface RawWeaponEntry {
 const RAW_WEAPONS: RawWeaponEntry[] = [
   // KATANA (1-5): Wide cleaves, sakura storms, multi-blade gates, eclipsed waves!
   { name: 'Kiri-Katana', family: 'katana', rarity: 'common', damage: 26, cooldown: 0.34, range: 105, speed: 0, count: 1, crit: 0.16, critMult: 1.9, knockback: 185, effect: 'none', pattern: 'slash_arc', color: '#e2e8f0', trail: '#7dd3fc', cost: 0, description: 'Tebasan sabit cepat dengan kombo 3 tahap dan gelombang angin.' },
-  { name: 'Beni-Sakura', family: 'katana', rarity: 'rare', damage: 40, cooldown: 0.32, range: 120, speed: 0, count: 2, crit: 0.22, critMult: 2.05, knockback: 210, effect: 'lifesteal', pattern: 'great_cleave', color: '#fda4af', trail: '#f43f5e', cost: 80, description: 'Gelombang sabit sakura super lebar yang menyerap HP musuh.' },
+  { name: 'Beni-Sakura', family: 'katana', rarity: 'rare', damage: 32, cooldown: 0.38, range: 118, speed: 0, count: 2, crit: 0.18, critMult: 1.95, knockback: 205, effect: 'lifesteal', pattern: 'great_cleave', color: '#fda4af', trail: '#f43f5e', cost: 130, description: 'Gelombang sabit sakura super lebar yang menyerap HP musuh.' },
   { name: 'Raikiri-Blade', family: 'katana', rarity: 'epic', damage: 58, cooldown: 0.3, range: 138, speed: 0, count: 3, crit: 0.26, critMult: 2.25, knockback: 225, effect: 'lightning', pattern: 'blade_storm', color: '#fef08a', trail: '#38bdf8', cost: 260, description: 'Menembakkan kawanan bilah petir yang menyambar berantai.' },
   { name: 'Kagutsuchi-Edge', family: 'katana', rarity: 'legendary', damage: 86, cooldown: 0.29, range: 175, speed: 0, count: 2, crit: 0.3, critMult: 2.4, knockback: 265, effect: 'burn', pattern: 'great_cleave', color: '#fb923c', trail: '#ef4444', cost: 680, description: 'Gelombang pedang api raksasa ala Bankai yang membakar satu jalur.' },
   { name: 'Muramasa-Eclipse', family: 'katana', rarity: 'mythic', damage: 130, cooldown: 0.26, range: 215, speed: 0, count: 4, crit: 0.38, critMult: 2.65, knockback: 295, effect: 'nova', pattern: 'blade_storm', color: '#fde047', trail: '#e11d48', cost: 1600, description: 'Gerbang bilah gerhana yang melepaskan gelombang & hujan pedang merah.' },
@@ -773,21 +773,21 @@ export const WEAPONS: WeaponDef[] = RAW_WEAPONS.map((raw, idx) => ({
 
 // ==================== 15 PASSIVE LEVEL-UP STAT SCROLLS ====================
 export const LEVEL_UPGRADES: LevelUpgradeDef[] = [
-  { id: 'upg_dmg', name: 'Jiwa Pedang Tajam', description: '+20% seluruh damage serangan', statKey: 'damagePct', value: 0.2, accent: '#f43f5e', iconType: 'blade' },
-  { id: 'upg_aspd', name: 'Angin Tebasan', description: '+16% kecepatan serang & cast', statKey: 'attackSpeedPct', value: 0.16, accent: '#38bdf8', iconType: 'wind' },
-  { id: 'upg_area', name: 'Domain Tak Terbatas', description: '+22% ukuran area skill & pedang', statKey: 'areaPct', value: 0.22, accent: '#c084fc', iconType: 'area' },
+  { id: 'upg_dmg', name: 'Jiwa Pedang Tajam', description: '+15% seluruh damage serangan', statKey: 'damagePct', value: 0.15, accent: '#f43f5e', iconType: 'blade' },
+  { id: 'upg_aspd', name: 'Angin Tebasan', description: '+11% kecepatan serang & cast', statKey: 'attackSpeedPct', value: 0.11, accent: '#38bdf8', iconType: 'wind' },
+  { id: 'upg_area', name: 'Domain Tak Terbatas', description: '+15% ukuran area skill & pedang', statKey: 'areaPct', value: 0.15, accent: '#c084fc', iconType: 'area' },
   { id: 'upg_proj', name: 'Gema Seribu Bilah', description: '+1 jumlah tebasan / proyektil / tentakel', statKey: 'bonusProjectiles', value: 1, accent: '#fde047', iconType: 'multi' },
-  { id: 'upg_crit', name: 'Mata Elang', description: '+9% peluang Critical Hit', statKey: 'critChance', value: 0.09, accent: '#fde047', iconType: 'eye' },
-  { id: 'upg_critm', name: 'Petir Penghancur', description: '+40% damage Critical Hit', statKey: 'critMult', value: 0.4, accent: '#fb923c', iconType: 'bolt' },
-  { id: 'upg_hp', name: 'Berkah Kuil', description: '+36 Max HP & pulihkan 36 HP', statKey: 'maxHp', value: 36, accent: '#34d399', iconType: 'heart' },
-  { id: 'upg_spd', name: 'Langkah Kaze', description: '+10% kecepatan lari', statKey: 'moveSpeedPct', value: 0.1, accent: '#67e8f9', iconType: 'boot' },
-  { id: 'upg_mag', name: 'Magnet Magatama', description: '+65 jangkauan serap XP & koin', statKey: 'magnetRange', value: 65, accent: '#a78bfa', iconType: 'orb' },
-  { id: 'upg_dash', name: 'Bayangan Kilat', description: '-16% cooldown Dash', statKey: 'dashCdPct', value: 0.16, accent: '#818cf8', iconType: 'dash' },
-  { id: 'upg_spi', name: 'Aliran Chakra', description: '+5 regenerasi Spirit per detik', statKey: 'spiritRegen', value: 5, accent: '#2dd4bf', iconType: 'spirit' },
-  { id: 'upg_reg', name: 'Darah Ghoul', description: '+2.0 regenerasi HP per detik', statKey: 'hpRegen', value: 2.0, accent: '#86efac', iconType: 'leaf' },
-  { id: 'upg_arm', name: 'Zirah Rohani', description: '+9% reduksi damage diterima', statKey: 'armorPct', value: 0.09, accent: '#cbd5e1', iconType: 'shield' },
-  { id: 'upg_xp', name: 'Kebijaksanaan Elf', description: '+22% perolehan XP', statKey: 'xpMult', value: 0.22, accent: '#7dd3fc', iconType: 'book' },
-  { id: 'upg_luck', name: 'Keberuntungan Kitsune', description: '+18% peluang kartu & peti langka', statKey: 'luckPct', value: 0.18, accent: '#fbbf24', iconType: 'star' },
+  { id: 'upg_crit', name: 'Mata Elang', description: '+7% peluang Critical Hit', statKey: 'critChance', value: 0.07, accent: '#fde047', iconType: 'eye' },
+  { id: 'upg_critm', name: 'Petir Penghancur', description: '+30% damage Critical Hit', statKey: 'critMult', value: 0.3, accent: '#fb923c', iconType: 'bolt' },
+  { id: 'upg_hp', name: 'Berkah Kuil', description: '+28 Max HP & pulihkan 28 HP', statKey: 'maxHp', value: 28, accent: '#34d399', iconType: 'heart' },
+  { id: 'upg_spd', name: 'Langkah Kaze', description: '+9% kecepatan lari', statKey: 'moveSpeedPct', value: 0.09, accent: '#67e8f9', iconType: 'boot' },
+  { id: 'upg_mag', name: 'Magnet Magatama', description: '+60 jangkauan serap XP & koin', statKey: 'magnetRange', value: 60, accent: '#a78bfa', iconType: 'orb' },
+  { id: 'upg_dash', name: 'Bayangan Kilat', description: '-14% cooldown Dash', statKey: 'dashCdPct', value: 0.14, accent: '#818cf8', iconType: 'dash' },
+  { id: 'upg_spi', name: 'Aliran Chakra', description: '+4 regenerasi Spirit per detik', statKey: 'spiritRegen', value: 4, accent: '#2dd4bf', iconType: 'spirit' },
+  { id: 'upg_reg', name: 'Darah Ghoul', description: '+1.1 regenerasi HP per detik', statKey: 'hpRegen', value: 1.1, accent: '#86efac', iconType: 'leaf' },
+  { id: 'upg_arm', name: 'Zirah Rohani', description: '+6% reduksi damage diterima', statKey: 'armorPct', value: 0.06, accent: '#cbd5e1', iconType: 'shield' },
+  { id: 'upg_xp', name: 'Kebijaksanaan Elf', description: '+14% perolehan XP', statKey: 'xpMult', value: 0.14, accent: '#7dd3fc', iconType: 'book' },
+  { id: 'upg_luck', name: 'Keberuntungan Kitsune', description: '+12% peluang kartu & peti langka', statKey: 'luckPct', value: 0.12, accent: '#fbbf24', iconType: 'star' },
 ];
 
 export const META_UPGRADES: MetaUpgradeDef[] = [

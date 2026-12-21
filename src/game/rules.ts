@@ -27,10 +27,10 @@ const LEGACY_SAVE_KEY = 'yokai_hunter_crimson_moon_v1';
 
 export const RARITY_MULT: Record<Rarity, number> = {
   common: 1.0,
-  rare: 1.28,
-  epic: 1.6,
-  legendary: 2.0,
-  mythic: 2.5,
+  rare: 1.22,
+  epic: 1.48,
+  legendary: 1.78,
+  mythic: 2.15,
 };
 
 export const RARITY_LABEL: Record<Rarity, string> = {
@@ -43,7 +43,7 @@ export const RARITY_LABEL: Record<Rarity, string> = {
 
 export function createDefaultSave(): PersistentSave {
   return {
-    coins: 220,
+    coins: 140,
     bestScore: 0,
     bestTier: 1,
     bestKills: 0,
@@ -149,12 +149,13 @@ export function getWeaponCooldownAtLevel(weapon: WeaponDef, level: number): numb
 }
 
 export function getXpToNextLevel(level: number): number {
-  return Math.round(40 + (level - 1) * 32 + Math.pow(level - 1, 1.38) * 10);
+  const n = Math.max(0, level - 1);
+  return Math.round(75 + n * 68 + Math.pow(n, 1.66) * 20);
 }
 
 export function computeDifficultyTier(kills: number, elapsedSec: number, bossesDefeated: number): number {
-  const byKills = 1 + Math.floor(kills / 25);
-  const byTime = 1 + Math.floor(elapsedSec / 35);
+  const byKills = 1 + Math.floor(kills / 32);
+  const byTime = 1 + Math.floor(elapsedSec / 42);
   const byBoss = 1 + bossesDefeated;
   return Math.max(1, Math.max(byKills, byTime, byBoss));
 }
@@ -245,10 +246,10 @@ export function applyLevelUpgrade(
       next.attackSpeedMult += val;
       break;
     case 'areaPct':
-      next.areaMult = Math.min(3.2, next.areaMult + val);
+      next.areaMult = Math.min(2.6, next.areaMult + val);
       break;
     case 'critChance':
-      next.critChance = Math.min(0.9, next.critChance + val);
+      next.critChance = Math.min(0.75, next.critChance + val);
       break;
     case 'critMult':
       next.critMult += val;
@@ -257,25 +258,25 @@ export function applyLevelUpgrade(
       next.maxHp += Math.round(val);
       break;
     case 'moveSpeedPct':
-      next.moveSpeed *= 1 + Math.min(0.3, val);
+      next.moveSpeed *= 1 + Math.min(0.24, val);
       break;
     case 'magnetRange':
       next.magnetRange += Math.round(val);
       break;
     case 'dashCdPct':
-      next.dashCooldown = Math.max(0.28, next.dashCooldown * (1 - Math.min(0.35, val)));
+      next.dashCooldown = Math.max(0.34, next.dashCooldown * (1 - Math.min(0.3, val)));
       break;
     case 'spiritRegen':
       next.spiritRegen += val;
       break;
     case 'bonusProjectiles':
-      next.bonusProjectiles = Math.min(8, next.bonusProjectiles + Math.max(1, Math.round(upgrade.value)));
+      next.bonusProjectiles = Math.min(6, next.bonusProjectiles + Math.max(1, Math.round(upgrade.value)));
       break;
     case 'hpRegen':
-      next.hpRegen += val;
+      next.hpRegen = Math.min(8, next.hpRegen + val);
       break;
     case 'armorPct':
-      next.armorPct = Math.min(0.7, next.armorPct + val);
+      next.armorPct = Math.min(0.5, next.armorPct + val);
       break;
     case 'xpMult':
       next.xpMult += val;
@@ -324,12 +325,12 @@ export function computeBuildSynergy(skills: ActiveSkillInstance[]): BuildSynergy
       return {
         label: 'Build Pendekar (3/3)',
         color: '#fde047',
-        bonusText: '+40% Dmg · +22% Area · -12% CD · +1 Bilah',
+        bonusText: '+32% Dmg · +20% Area · -8% CD · +1 Bilah',
         dominantArchetype: 'sword',
         count: 3,
-        dmgMult: 1.4,
-        areaMult: 1.22,
-        cdMult: 0.88,
+        dmgMult: 1.32,
+        areaMult: 1.2,
+        cdMult: 0.92,
         extraCount: 1,
         xpMult: 1,
       };
@@ -338,12 +339,12 @@ export function computeBuildSynergy(skills: ActiveSkillInstance[]): BuildSynergy
       return {
         label: 'Build Penyihir (3/3)',
         color: '#38bdf8',
-        bonusText: '+42% Dmg · +28% Area · -14% CD · +1 Mantra',
+        bonusText: '+34% Dmg · +22% Area · -10% CD · +1 Mantra',
         dominantArchetype: 'mage',
         count: 3,
-        dmgMult: 1.42,
-        areaMult: 1.28,
-        cdMult: 0.86,
+        dmgMult: 1.34,
+        areaMult: 1.22,
+        cdMult: 0.9,
         extraCount: 1,
         xpMult: 1,
       };
@@ -351,12 +352,12 @@ export function computeBuildSynergy(skills: ActiveSkillInstance[]): BuildSynergy
     return {
       label: 'Build Kutukan (3/3)',
       color: '#f43f5e',
-      bonusText: '+38% Dmg · +26% Area · -12% CD · +1 Serangan',
+      bonusText: '+32% Dmg · +21% Area · -8% CD · +1 Serangan',
       dominantArchetype: 'occult',
       count: 3,
-      dmgMult: 1.38,
-      areaMult: 1.26,
-      cdMult: 0.88,
+      dmgMult: 1.32,
+      areaMult: 1.21,
+      cdMult: 0.92,
       extraCount: 1,
       xpMult: 1,
     };
@@ -368,12 +369,12 @@ export function computeBuildSynergy(skills: ActiveSkillInstance[]): BuildSynergy
     return {
       label: `Build ${name} (2/${MAX_BUILD_SKILLS})`,
       color,
-      bonusText: '+18% Dmg · +12% Area · -6% CD',
+      bonusText: '+14% Dmg · +10% Area · -4% CD',
       dominantArchetype: dom,
       count: 2,
-      dmgMult: 1.18,
-      areaMult: 1.12,
-      cdMult: 0.94,
+      dmgMult: 1.14,
+      areaMult: 1.1,
+      cdMult: 0.96,
       extraCount: 0,
       xpMult: 1,
     };
@@ -383,14 +384,14 @@ export function computeBuildSynergy(skills: ActiveSkillInstance[]): BuildSynergy
     return {
       label: 'Build Hibrida (3/3)',
       color: '#c084fc',
-      bonusText: '+16% Dmg · +12% Area · +15% XP',
+      bonusText: '+12% Dmg · +10% Area · +12% XP',
       dominantArchetype: null,
       count: 1,
-      dmgMult: 1.16,
-      areaMult: 1.12,
+      dmgMult: 1.12,
+      areaMult: 1.1,
       cdMult: 1,
       extraCount: 0,
-      xpMult: 1.15,
+      xpMult: 1.12,
     };
   }
 
@@ -426,8 +427,8 @@ export function getSkillDamage(
   bonusDamagePct = 0,
   synergyMult = 1
 ): number {
-  const base = skill.baseDamage * (1 + (level - 1) * 0.36) * (1 + bonusDamagePct) * synergyMult;
-  return Math.round(evolved ? base * 1.95 : base);
+  const base = skill.baseDamage * (1 + (level - 1) * 0.25) * (1 + bonusDamagePct) * synergyMult;
+  return Math.round(evolved ? base * 1.62 : base);
 }
 
 export function getSkillArea(
@@ -438,8 +439,8 @@ export function getSkillArea(
   bonusAreaPct = 0,
   synergyAreaMult = 1
 ): number {
-  const lvScale = 1 + (level - 1) * 0.14;
-  const evoScale = evolved ? 1.48 : 1;
+  const lvScale = 1 + (level - 1) * 0.11;
+  const evoScale = evolved ? 1.38 : 1;
   return skill.baseArea * lvScale * evoScale * areaMult * (1 + bonusAreaPct) * synergyAreaMult;
 }
 
@@ -452,11 +453,11 @@ export function getSkillCooldown(
   synergyCdMult = 1
 ): number {
   const cdScale =
-    Math.max(0.36, 1 - (level - 1) * 0.08) *
-    (evolved ? 0.72 : 1) *
-    Math.max(0.45, 1 - bonusCdPct) *
+    Math.max(0.48, 1 - (level - 1) * 0.055) *
+    (evolved ? 0.82 : 1) *
+    Math.max(0.55, 1 - bonusCdPct) *
     synergyCdMult;
-  return Math.max(0.14, (skill.baseCooldown * cdScale) / Math.max(0.5, attackSpeedMult));
+  return Math.max(0.24, (skill.baseCooldown * cdScale) / Math.max(0.5, attackSpeedMult));
 }
 
 export function getSkillCount(
@@ -470,28 +471,28 @@ export function getSkillCount(
   const lvExtra = Math.floor((level - 1) / 2);
   const evoExtra =
     skill.pattern === 'kagune_lash'
-      ? 4
+      ? 3
       : skill.pattern === 'blade_storm'
-      ? 6
+      ? 4
       : skill.pattern === 'homing_swarm'
-      ? 6
+      ? 4
       : skill.pattern === 'orbital_saws'
-      ? 4
+      ? 3
       : skill.pattern === 'meteor_rain'
-      ? 4
-      : 2;
+      ? 3
+      : 1;
   return Math.min(
-    22,
-    skill.baseCount + lvExtra + Math.floor(bonusProj * 0.85) + bonusCount + synergyExtra + (evolved ? evoExtra : 0)
+    16,
+    skill.baseCount + lvExtra + Math.floor(bonusProj * 0.75) + bonusCount + synergyExtra + (evolved ? evoExtra : 0)
   );
 }
 
 function rollRarity(luckPct: number, rng: () => number): Rarity {
-  const r = rng() - Math.min(0.32, luckPct * 0.18);
-  if (r < 0.05) return 'mythic';
-  if (r < 0.15) return 'legendary';
-  if (r < 0.34) return 'epic';
-  if (r < 0.62) return 'rare';
+  const r = rng() - Math.min(0.2, luckPct * 0.12);
+  if (r < 0.035) return 'mythic';
+  if (r < 0.11) return 'legendary';
+  if (r < 0.28) return 'epic';
+  if (r < 0.56) return 'rare';
   return 'common';
 }
 
@@ -549,7 +550,7 @@ export function rollDraftChoices(
     const mult = RARITY_MULT[rarity];
     const statRoll = rng();
     if (statRoll < 0.3) {
-      const val = Number((0.18 * mult).toFixed(2));
+      const val = Number((0.12 * mult).toFixed(2));
       pool.push({
         uid: `skstat_area_${def.id}_${rarity}`,
         kind: 'skill_stat',
@@ -563,7 +564,7 @@ export function rollDraftChoices(
         skillStatValue: val,
       });
     } else if (statRoll < 0.6) {
-      const val = Number((0.22 * mult).toFixed(2));
+      const val = Number((0.14 * mult).toFixed(2));
       pool.push({
         uid: `skstat_dmg_${def.id}_${rarity}`,
         kind: 'skill_stat',
@@ -577,7 +578,7 @@ export function rollDraftChoices(
         skillStatValue: val,
       });
     } else if (statRoll < 0.82 && def.pattern !== 'orbital_saws') {
-      const val = Number(Math.min(0.22, 0.09 * mult).toFixed(2));
+      const val = Number(Math.min(0.16, 0.065 * mult).toFixed(2));
       pool.push({
         uid: `skstat_cd_${def.id}_${rarity}`,
         kind: 'skill_stat',
